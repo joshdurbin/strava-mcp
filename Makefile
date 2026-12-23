@@ -1,4 +1,4 @@
-.PHONY: build test test-cover clean deps generate vet lint
+.PHONY: build test test-cover clean deps generate vet lint docker-build helm-lint helm-template
 
 build:
 	go build -o strava-mcp .
@@ -24,3 +24,12 @@ vet:
 
 lint: vet
 	@echo "Running go vet... done"
+
+docker-build:
+	docker build -t strava-mcp:local .
+
+helm-lint:
+	helm lint charts/strava-mcp
+
+helm-template:
+	helm template strava-mcp charts/strava-mcp

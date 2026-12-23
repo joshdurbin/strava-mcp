@@ -4,16 +4,19 @@ MCP server for querying Strava activities via LLMs. Designed with AI-first princ
 
 ## Features
 
-- Syncs activities from Strava API to local SQLite database
+- Syncs activities from Strava API to SQLite locally or Postgres in Kubernetes
 - Background workers for automatic token refresh and activity sync
 - 11 intent-based MCP tools with AI-friendly insights
 - HTTP/SSE transport (LM Studio) or stdio (Claude Desktop)
 - Zone data sync (requires Strava Summit subscription)
+- Prometheus metrics and Kubernetes health probes
+- Helm chart for separate server, sync worker, migration, and import jobs
 
 ## Requirements
 
-- Go 1.24+
+- Go 1.26+
 - Strava API credentials
+- SQLite for local use or Postgres for Kubernetes
 - Strava Summit subscription (optional, for zone data)
 
 ## Setup
@@ -46,16 +49,37 @@ On first run, you'll be prompted to enter your Strava API credentials and authen
 ```
 Usage:
   strava-mcp [flags]
+  strava-mcp serve [flags]
+  strava-mcp sync [flags]
+  strava-mcp sync-once [flags]
+  strava-mcp migrate up [flags]
+  strava-mcp migrate sqlite-to-postgres [flags]
 
 Flags:
+      --database-url string          Postgres database URL
       --db string                    path to SQLite database file (default "strava_activities.db")
+      --db-driver string             database driver: sqlite or postgres (default "sqlite")
       --force-reauth                 force OAuth re-authentication, clearing existing tokens
   -h, --help                         help for strava-mcp
+      --metrics-port int             Prometheus metrics port (0 serves /metrics on MCP port)
       --no-sync                      run MCP server only without Strava API sync (offline mode)
   -p, --port int                     MCP server port (0 for stdio mode) (default 8080)
+      --skip-migrations              skip database migrations on startup
       --sync-interval duration       interval between activity syncs (default 15m0s)
       --token-refresh-interval duration   interval between token refresh checks (default 30m0s)
   -v, --verbose count                increase verbosity (-v for debug, -vv for trace with HTTP headers)
+```
+
+Environment variables:
+
+```bash
+STRAVA_MCP_DATABASE_DRIVER=postgres
+STRAVA_MCP_DATABASE_URL=postgres://user:pass@postgres:5432/strava?sslmode=disable
+STRAVA_CLIENT_ID=...
+STRAVA_CLIENT_SECRET=...
+STRAVA_ACCESS_TOKEN=...
+STRAVA_REFRESH_TOKEN=...
+STRAVA_TOKEN_EXPIRES_AT=...
 ```
 
 ## MCP Client Configuration
@@ -103,6 +127,91 @@ Run without Strava API connectivity (uses existing database):
 ```bash
 ./strava-mcp --no-sync
 ```
+
+## Kubernetes
+
+The Kubernetes mode runs the read/query interface and the Strava sync loop as separate processes:
+
+```text
+strava-mcp serve      # MCP HTTP/SSE server, health probes, metrics
+strava-mcp sync       # token refresh, activity sync, zone sync
+strava-mcp migrate up # one-time schema migration job
+```
+
+Create the required secrets:
+
+```bash
+kubectl create secret generic strava-mcp-db \
+  --from-literal=DATABASE_URL='postgres://user:pass@postgres:5432/strava?sslmode=disable'
+
+kubectl create secret generic strava-mcp-auth \
+  --from-literal=STRAVA_CLIENT_ID='...' \
+  --from-literal=STRAVA_CLIENT_SECRET='...' \
+  --from-literal=STRAVA_ACCESS_TOKEN='...' \
+  --from-literal=STRAVA_REFRESH_TOKEN='...' \
+  --from-literal=STRAVA_TOKEN_EXPIRES_AT='...'
+```
+
+Install with Helm:
+
+```bash
+helm install strava-mcp charts/strava-mcp
+```
+
+The chart creates:
+
+- a server Deployment for MCP HTTP/SSE
+- a sync Deployment with one replica
+- a pre-install/pre-upgrade migration Job
+- a Service exposing `http` and `metrics` ports
+- optional Ingress, ServiceMonitor, sync CronJob, and SQLite import Job
+
+To use the sync worker as a CronJob instead of a long-running Deployment:
+
+```bash
+helm upgrade --install strava-mcp charts/strava-mcp \
+  --set syncCronJob.enabled=true
+```
+
+### SQLite to Postgres Import
+
+For a one-time local import:
+
+```bash
+./strava-mcp migrate sqlite-to-postgres \
+  --sqlite-path ./strava_activities.db \
+  --postgres-url "$STRAVA_MCP_DATABASE_URL"
+```
+
+For Kubernetes, mount the SQLite database through a PVC and enable the import job:
+
+```bash
+helm upgrade --install strava-mcp charts/strava-mcp \
+  --set sqliteMigration.enabled=true \
+  --set sqliteMigration.existingClaim=strava-sqlite \
+  --set sqliteMigration.sqlitePath=/data/strava_activities.db
+```
+
+## Metrics
+
+Prometheus metrics are available at `/metrics`. In Kubernetes the chart exposes them on the `metrics` service port. Enable Prometheus Operator discovery with:
+
+```bash
+helm upgrade --install strava-mcp charts/strava-mcp \
+  --set metrics.serviceMonitor.enabled=true
+```
+
+The app exports Go/process metrics plus Strava sync counters, token refresh counters, HTTP request metrics, and last successful sync timestamps.
+
+## Container Images
+
+Images publish to GitHub Container Registry from GitHub Actions:
+
+```text
+ghcr.io/joshdurbin/strava-mcp:<branch|tag|sha>
+```
+
+The Docker workflow publishes on pushes to `main` and version tags matching `v*`.
 
 ## Example Questions
 
@@ -201,7 +310,9 @@ make deps       # Tidy dependencies
 
 Database migrations are managed with [goose](https://github.com/pressly/goose). Migration files are in `sql/migrations/` as SQL files with `-- +goose Up` and `-- +goose Down` annotations.
 
-Migrations run automatically on startup.
+SQLite migrations live in `sql/migrations/`. Postgres migrations live in `sql/postgres/migrations/`.
+
+Migrations run automatically on startup unless `--skip-migrations` is set. In Kubernetes the Helm chart also runs `strava-mcp migrate up` as a pre-install/pre-upgrade hook.
 
 ## License
 

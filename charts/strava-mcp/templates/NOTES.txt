@@ -1,0 +1,10 @@
+strava-mcp has been installed.
+
+Server service:
+  {{ include "strava-mcp.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local
+
+The chart expects:
+  - A Postgres URL in secret {{ default (printf "%s-db" (include "strava-mcp.fullname" .)) .Values.postgres.existingSecret }} key {{ .Values.postgres.databaseUrlKey }}
+  - Strava auth keys in secret {{ default (printf "%s-auth" (include "strava-mcp.fullname" .)) .Values.auth.existingSecret }}
+
+Metrics are exposed on service port "metrics".

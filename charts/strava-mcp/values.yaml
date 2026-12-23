@@ -1,0 +1,93 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/joshdurbin/strava-mcp
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+
+postgres:
+  existingSecret: ""
+  databaseUrlKey: DATABASE_URL
+  databaseUrl: ""
+
+auth:
+  existingSecret: ""
+  create: false
+  clientId: ""
+  clientSecret: ""
+  accessToken: ""
+  refreshToken: ""
+  tokenExpiresAt: ""
+
+server:
+  port: 8080
+  metricsPort: 9090
+  resources: {}
+
+sync:
+  # Phase 2 (Temporal-driven sync) is not shipped yet; keep the legacy sync
+  # Deployment off so the first rollout is only the MCP server + migration.
+  enabled: false
+  interval: 15m
+  tokenRefreshInterval: 30m
+  resources: {}
+
+syncCronJob:
+  enabled: false
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+
+migrations:
+  enabled: true
+
+sqliteMigration:
+  enabled: false
+  existingClaim: ""
+  sqlitePath: /data/strava_activities.db
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: strava-mcp.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    labels: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

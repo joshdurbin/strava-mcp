@@ -1,0 +1,8 @@
+.git
+.github
+.gocache
+coverage.out
+strava-mcp
+*.db
+*.db-*
+tmp

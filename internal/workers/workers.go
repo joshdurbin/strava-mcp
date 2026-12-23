@@ -9,6 +9,7 @@ import (
 	"github.com/joshdurbin/strava-mcp/internal/auth"
 	"github.com/joshdurbin/strava-mcp/internal/db"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
+	"github.com/joshdurbin/strava-mcp/internal/observability"
 	"github.com/joshdurbin/strava-mcp/internal/strava"
 	syncsvc "github.com/joshdurbin/strava-mcp/internal/sync"
 )
@@ -75,15 +76,18 @@ func (t *TokenRefresher) checkAndRefresh() {
 
 		newTokens, err := auth.RefreshAccessToken(clientConfig.ClientID, clientConfig.ClientSecret, tokens.RefreshToken)
 		if err != nil {
+			observability.TokenRefreshes.WithLabelValues("error").Inc()
 			log.Error().Err(err).Msg("failed to refresh token")
 			return
 		}
 
 		if err := t.storage.SaveTokens(newTokens); err != nil {
+			observability.TokenRefreshes.WithLabelValues("error").Inc()
 			log.Error().Err(err).Msg("failed to save refreshed tokens")
 			return
 		}
 
+		observability.TokenRefreshes.WithLabelValues("success").Inc()
 		log.Info().
 			Str("new_expires_at", time.Unix(newTokens.ExpiresAt, 0).Format(time.RFC3339)).
 			Msg("token refreshed successfully")
@@ -134,11 +138,21 @@ func (a *ActivitySyncer) Run(ctx context.Context) {
 
 func (a *ActivitySyncer) syncActivities(ctx context.Context) {
 	log := logging.Logger
+	start := time.Now()
+	status := "success"
+	defer func() {
+		observability.SyncRuns.WithLabelValues("activity", status).Inc()
+		observability.SyncDuration.WithLabelValues("activity").Observe(time.Since(start).Seconds())
+		if status == "success" {
+			observability.LastSuccessfulSync.WithLabelValues("activity").Set(float64(time.Now().Unix()))
+		}
+	}()
 	log.Info().Msg("starting activity sync")
 
 	// Get valid access token
 	accessToken, err := a.storage.GetValidAccessToken()
 	if err != nil {
+		status = "error"
 		log.Error().Err(err).Msg("failed to get access token for sync")
 		return
 	}
@@ -148,6 +162,7 @@ func (a *ActivitySyncer) syncActivities(ctx context.Context) {
 
 	// Wait for rate limits before starting (in case we're approaching limits from previous sync)
 	if err := client.WaitForRateLimit(ctx); err != nil {
+		status = "cancelled"
 		log.Info().Err(err).Msg("activity sync cancelled while waiting for rate limit")
 		return
 	}
@@ -187,6 +202,7 @@ func (a *ActivitySyncer) syncActivities(ctx context.Context) {
 	}
 
 	if err != nil {
+		status = "error"
 		log.Error().Err(err).Msg("failed to fetch activities")
 		return
 	}
@@ -206,6 +222,7 @@ func (a *ActivitySyncer) syncActivities(ctx context.Context) {
 		Str("15min_usage", fmt.Sprintf("%d/%d", rl.Usage15Min, rl.Limit15Min)).
 		Str("daily_usage", fmt.Sprintf("%d/%d", rl.UsageDaily, rl.LimitDaily)).
 		Msg("fetched activities")
+	observability.ActivitiesFetched.Add(float64(len(activities)))
 
 	// Save activities to database
 	saved := 0
@@ -213,6 +230,7 @@ func (a *ActivitySyncer) syncActivities(ctx context.Context) {
 		// Check for context cancellation
 		select {
 		case <-ctx.Done():
+			status = "cancelled"
 			log.Info().Int("fetched", len(activities)).Int("saved", saved).Msg("sync interrupted")
 			return
 		default:
@@ -242,6 +260,7 @@ func (a *ActivitySyncer) syncActivities(ctx context.Context) {
 		Str("15min_usage", fmt.Sprintf("%d/%d", rl.Usage15Min, rl.Limit15Min)).
 		Str("daily_usage", fmt.Sprintf("%d/%d", rl.UsageDaily, rl.LimitDaily)).
 		Msg("activity sync completed")
+	observability.ActivitiesSaved.Add(float64(saved))
 }
 
 func (a *ActivitySyncer) getLatestActivityDate(ctx context.Context) (time.Time, error) {
@@ -264,6 +283,15 @@ func (a *ActivitySyncer) getLatestActivityDate(ctx context.Context) (time.Time, 
 // SyncOnce performs a single sync (used for initial sync on startup)
 func SyncOnce(ctx context.Context, queries *db.Queries, accessToken string, retryConfig strava.RetryConfig) error {
 	log := logging.Logger
+	start := time.Now()
+	status := "success"
+	defer func() {
+		observability.SyncRuns.WithLabelValues("activity_once", status).Inc()
+		observability.SyncDuration.WithLabelValues("activity_once").Observe(time.Since(start).Seconds())
+		if status == "success" {
+			observability.LastSuccessfulSync.WithLabelValues("activity_once").Set(float64(time.Now().Unix()))
+		}
+	}()
 	log.Info().Msg("performing initial sync")
 
 	client := strava.NewClientWithRetryConfig(accessToken, retryConfig)
@@ -293,6 +321,7 @@ func SyncOnce(ctx context.Context, queries *db.Queries, accessToken string, retr
 	}
 
 	if err != nil {
+		status = "error"
 		return err
 	}
 
@@ -308,6 +337,7 @@ func SyncOnce(ctx context.Context, queries *db.Queries, accessToken string, retr
 		// Check for context cancellation
 		select {
 		case <-ctx.Done():
+			status = "cancelled"
 			log.Info().Int("fetched", len(fetchedActivities)).Int("saved", saved).Msg("initial sync interrupted")
 			return ctx.Err()
 		default:
@@ -322,6 +352,8 @@ func SyncOnce(ctx context.Context, queries *db.Queries, accessToken string, retr
 	}
 
 	log.Info().Int("fetched", len(fetchedActivities)).Int("saved", saved).Msg("initial sync completed")
+	observability.ActivitiesFetched.Add(float64(len(fetchedActivities)))
+	observability.ActivitiesSaved.Add(float64(saved))
 	return nil
 }
 
@@ -378,6 +410,15 @@ func (z *ZoneSyncer) Run(ctx context.Context) {
 // syncZonesContinuously syncs zones in batches, continuing as long as we have API rate limit headroom
 func (z *ZoneSyncer) syncZonesContinuously(ctx context.Context) {
 	log := logging.Logger
+	start := time.Now()
+	status := "success"
+	defer func() {
+		observability.SyncRuns.WithLabelValues("zones", status).Inc()
+		observability.SyncDuration.WithLabelValues("zones").Observe(time.Since(start).Seconds())
+		if status == "success" {
+			observability.LastSuccessfulSync.WithLabelValues("zones").Set(float64(time.Now().Unix()))
+		}
+	}()
 
 	// If we've already detected premium is required, skip
 	if z.premiumRequired {
@@ -402,6 +443,7 @@ func (z *ZoneSyncer) syncZonesContinuously(ctx context.Context) {
 	// Get valid access token
 	accessToken, err := z.storage.GetValidAccessToken()
 	if err != nil {
+		status = "error"
 		log.Error().Err(err).Msg("failed to get access token for zone sync")
 		return
 	}
@@ -438,6 +480,7 @@ func (z *ZoneSyncer) syncZonesContinuously(ctx context.Context) {
 				Msg("zone sync waiting for 15-minute rate limit window to reset")
 
 			if err := client.WaitForRateLimit(ctx); err != nil {
+				status = "cancelled"
 				log.Info().Err(err).Msg("zone sync cancelled while waiting for rate limit")
 				return
 			}
@@ -451,6 +494,7 @@ func (z *ZoneSyncer) syncZonesContinuously(ctx context.Context) {
 
 		if err != nil {
 			if err == syncsvc.ErrPremiumRequired {
+				status = "premium_required"
 				z.premiumRequired = true
 				log.Warn().
 					Str("info", "https://www.strava.com/summit").
@@ -464,14 +508,18 @@ func (z *ZoneSyncer) syncZonesContinuously(ctx context.Context) {
 					Int("batches", batchNum).
 					Msg("zone sync hit rate limit, waiting for window reset")
 				if err := client.WaitForRateLimit(ctx); err != nil {
+					status = "cancelled"
 					log.Info().Err(err).Msg("zone sync cancelled while waiting for rate limit")
 					return
 				}
 				continue
 			}
+			status = "error"
+			observability.ZoneBatches.WithLabelValues("error").Inc()
 			log.Error().Err(err).Int("batch", batchNum).Msg("zone sync batch failed")
 			return
 		}
+		observability.ZoneBatches.WithLabelValues("success").Inc()
 
 		// Update remaining count
 		withoutZones -= int64(synced)
