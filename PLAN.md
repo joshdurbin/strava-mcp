@@ -21,16 +21,18 @@ Much of this plan has already started in the working tree (uncommitted, on top o
 | Temporal SDK, workflows, activities, `schedule apply` | ❌ Not started | **Critical path.** Zero temporal references under `internal/`, no SDK in `go.mod`. |
 | `retryablehttp`, `modernc.org/sqlite` still direct deps | ❌ Not removed | retryablehttp can only be dropped after Step 4 ships; sqlite only after the importer is finalized and `internal/db` is off the SQLite engine. |
 | `values.schema.json`, chart README, `values-k3s.yaml` | ❌ Missing | |
-| Working tree hygiene | ❌ | Many modified + untracked files uncommitted. Commit the in-flight work before starting Step 1 so the delta is reviewable. |
+| Working tree hygiene | ✅ | In-flight work committed as `45f36dd`; Step 1 artifacts committed after. (In-tree now: §2.1 `%W` shim fix in the initial-schema migration + `internal/store/weekshim_test.go` sentinel tests — Step 2 work, uncommitted.) |
 
 ---
 
 ## 1. Step 1 — Baseline capture & dependency inventory
 
-1. Commit or stash the in-flight working tree first; branch `postgres-temporal-migration`.
-2. Record the golden MCP tool contract: dump the names, input schemas, and sample outputs of all 20+ MCP tools from the current binary. These exact contracts must be preserved (acceptance: golden-file diff passes on the Postgres-backed server).
-3. Inventory deps: `retryablehttp v0.7.8`, `modernc.org/sqlite` are slated for removal but only *after* the steps noted in §0. Do not remove them in this step.
-4. Baseline a SQLite DB with real data for later sentinel comparisons against Postgres (§2.3).
+**Status: ✅ COMPLETE (2026-12-23).**
+
+1. ✅ Committed in-flight work as `45f36dd` on branch `postgres-temporal-migration` (from `main` @ `6c19841`).
+2. ✅ Golden MCP tool contract captured: `testdata/golden/golden-contract.json` (all **11** tools — not "20+"; CLAUDE.md is stale — with `tools/list` schemas and per-tool `tools/call` sample outputs), reproducible via `testdata/golden/dump_golden.py`. Baseline quirks to preserve-or-fix are documented in `testdata/golden/NOTES.md` (count_activities ignores `type`; `group_by:"month"` emits empty period; get_week_summary only accepts current/last; date-relative outputs pinned to 2026-12-23).
+3. ✅ Dependency inventory: `retryablehttp v0.7.8` — removable only after Step 4 (Temporal replaces client retry loops). `modernc.org/sqlite` — removable only after the importer is finalized and `internal/db` is off the SQLite engine; also retained as a *test-only* dependency for the `%W` sentinel sweep (`internal/store/weekshim_test.go`). Neither removed in this step, per plan.
+4. ✅ Baseline SQLite DB with real data (5,506 activities, 1,616 with zones, 1999-08-22 artifact row … 2026-04-18) copied to the scratch dir (`…/T/opencode/strava-baseline/baseline.db`, sha256 recorded in the golden file `_meta`) for §2.3 sentinel comparisons.
 
 ## 2. Step 2 — Postgres schema & query port (finish in-flight work)
 

@@ -1,0 +1,2453 @@
+{
+  "_meta": {
+    "binary": "/Users/jdurbin/go/src/github.com/joshdurbin/strava-mcp/strava-mcp",
+    "server_info": {
+      "name": "strava-mcp",
+      "version": "1.0.0"
+    },
+    "tool_count": 11,
+    "db_sha256": "e25ced0ecfb1ac1c3cdcb05c635f542ee20f2504ae56fad516a8dc8723a33bba"
+  },
+  "tools_list": [
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Analyze Progress"
+      },
+      "description": "Analyze progress trends by comparing current performance to a previous period.\n\nUse when:\n- User asks \"Am I getting faster?\" or \"How has my pace improved?\"\n- User wants to know if they're making progress on a specific metric\n- User asks \"What's my distance trend?\" or \"Am I running more?\"\n\nParameters:\n- metric (string): Which metric to analyze: \"pace\", \"distance\", \"duration\", \"elevation\". Default: \"pace\".\n- type (string): Filter to a specific activity type (Run, Ride, Swim, etc.). Leave empty for all types.\n- timeframe (string): Analysis period: \"last_30_days\", \"last_90_days\", \"last_6_months\", \"last_year\". Default: \"last_90_days\".\n\nReturns: Current period metrics vs previous period metrics, trend direction (improving/stable/declining), percentage change, and progress insights.\n\nExample: {\"metric\": \"pace\", \"type\": \"Run\", \"timeframe\": \"last_90_days\"}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "string",
+            "description": "Which performance metric to analyze for progress. Valid values: 'pace' (speed improvement), 'distance' (volume increase), 'duration' (time increase), 'elevation' (climbing increase). Default: pace."
+          },
+          "type": {
+            "type": "string",
+            "description": "Filter analysis to a specific activity type. Common values: Run, Ride, Swim. Leave empty to analyze across all activity types."
+          },
+          "timeframe": {
+            "type": "string",
+            "description": "Time period to analyze. Valid values: 'last_30_days', 'last_90_days', 'last_6_months', 'last_year'. Compares this period to the equivalent previous period. Default: last_90_days."
+          }
+        },
+        "additionalProperties": false
+      },
+      "name": "analyze_progress",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "timeframe": {
+            "type": "string"
+          },
+          "current_period": {
+            "type": "object",
+            "properties": {
+              "date_range": {
+                "type": "string"
+              },
+              "activity_count": {
+                "type": "integer"
+              },
+              "value": {
+                "type": "string"
+              },
+              "raw_value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "date_range",
+              "activity_count",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "previous_period": {
+            "type": "object",
+            "properties": {
+              "date_range": {
+                "type": "string"
+              },
+              "activity_count": {
+                "type": "integer"
+              },
+              "value": {
+                "type": "string"
+              },
+              "raw_value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "date_range",
+              "activity_count",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "trend": {
+            "type": "string"
+          },
+          "change_percent": {
+            "type": "number"
+          },
+          "insights": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "suggested_actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "description",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "metric",
+          "timeframe",
+          "current_period",
+          "previous_period",
+          "trend",
+          "change_percent",
+          "insights",
+          "suggested_actions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Analyze Training Zones"
+      },
+      "description": "Analyze aggregated training zone distribution across multiple activities with intensity insights.\n\nUse when:\n- User asks \"How much time do I spend in Zone 2?\" or \"Analyze my heart rate zones\"\n- User wants to understand their training intensity distribution\n- User asks \"Am I training at the right intensity?\" or about the 80/20 rule\n\nParameters:\n- zone_type (string): Type of zones to analyze: \"heartrate\" or \"power\". Default: \"heartrate\".\n- type (string): Filter by activity type (Run, Ride, etc.). Leave empty for all types.\n- start_date (string): Start date in YYYY-MM-DD format. Leave empty for all time.\n- end_date (string): End date in YYYY-MM-DD format. Leave empty for all time.\n\nReturns: Zone-by-zone breakdown with total time, average time per activity, activity count, and percentage of total training time. Includes insights about training intensity balance (80/20 rule compliance).\n\nNote: Requires Strava Summit subscription for zone data to be available.\n\nExample: {\"zone_type\": \"heartrate\", \"type\": \"Run\"} or {\"zone_type\": \"power\", \"start_date\": \"2024-01-01\"}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_type": {
+            "type": "string",
+            "description": "Type of training zones to analyze. Valid values: 'heartrate' (heart rate zones 1-5) or 'power' (power zones for cycling). Default: heartrate."
+          },
+          "type": {
+            "type": "string",
+            "description": "Filter analysis to a specific activity type. Common values: Run, Ride, Swim. Leave empty to analyze all activities with zone data."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Include activities on or after this date. Format: YYYY-MM-DD. Leave empty for all-time analysis."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Include activities on or before this date. Format: YYYY-MM-DD. Leave empty to include up to today."
+          }
+        },
+        "additionalProperties": false
+      },
+      "name": "analyze_zones",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "zone_type": {
+            "type": "string"
+          },
+          "zones": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "zone": {
+                  "type": "integer"
+                },
+                "total_time": {
+                  "type": "string"
+                },
+                "avg_time_per_activity": {
+                  "type": "string"
+                },
+                "activity_count": {
+                  "type": "integer"
+                },
+                "percentage_of_total": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "zone",
+                "total_time",
+                "avg_time_per_activity",
+                "activity_count",
+                "percentage_of_total"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "total_time": {
+            "type": "string"
+          },
+          "activity_count": {
+            "type": "integer"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "insights": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "suggested_actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "description",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "zone_type",
+          "zones",
+          "total_time",
+          "activity_count",
+          "insights",
+          "suggested_actions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Check Training Load"
+      },
+      "description": "Analyze weekly training volume to detect overtraining or undertraining patterns.\n\nUse when:\n- User asks \"Am I overtraining?\" or \"Am I doing too much?\"\n- User wants to compare this week to their average\n- User asks \"What's my weekly volume?\" or \"How consistent is my training?\"\n\nParameters:\n- weeks (integer): Number of weeks to analyze. Range: 1-12. Default: 4.\n- type (string): Filter to a specific activity type (Run, Ride, Swim, etc.). Leave empty for total load.\n\nReturns: Current week summary, recent weeks breakdown, average weekly metrics, load status (overreaching/optimal/maintaining/undertraining), percentage change from average, and training load insights.\n\nExample: {\"weeks\": 4, \"type\": \"Run\"} or {\"weeks\": 8}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "weeks": {
+            "type": "integer",
+            "description": "Number of recent weeks to analyze for training load. Range: 1-12. Default: 4 weeks."
+          },
+          "type": {
+            "type": "string",
+            "description": "Filter analysis to a specific activity type. Common values: Run, Ride, Swim. Leave empty to analyze total training load across all activities."
+          }
+        },
+        "additionalProperties": false
+      },
+      "name": "check_training_load",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "current_week": {
+            "type": "object",
+            "properties": {
+              "week": {
+                "type": "string"
+              },
+              "activity_count": {
+                "type": "integer"
+              },
+              "total_distance": {
+                "type": "string"
+              },
+              "total_duration": {
+                "type": "string"
+              },
+              "total_calories": {
+                "type": "integer"
+              },
+              "total_elevation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "activity_count",
+              "total_distance",
+              "total_duration"
+            ],
+            "additionalProperties": false
+          },
+          "recent_weeks": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "week": {
+                  "type": "string"
+                },
+                "activity_count": {
+                  "type": "integer"
+                },
+                "total_distance": {
+                  "type": "string"
+                },
+                "total_duration": {
+                  "type": "string"
+                },
+                "total_calories": {
+                  "type": "integer"
+                },
+                "total_elevation": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "activity_count",
+                "total_distance",
+                "total_duration"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "average_weekly": {
+            "type": "object",
+            "properties": {
+              "week": {
+                "type": "string"
+              },
+              "activity_count": {
+                "type": "integer"
+              },
+              "total_distance": {
+                "type": "string"
+              },
+              "total_duration": {
+                "type": "string"
+              },
+              "total_calories": {
+                "type": "integer"
+              },
+              "total_elevation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "activity_count",
+              "total_distance",
+              "total_duration"
+            ],
+            "additionalProperties": false
+          },
+          "load_status": {
+            "type": "string"
+          },
+          "load_change_percent": {
+            "type": "number"
+          },
+          "insights": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "suggested_actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "description",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "current_week",
+          "recent_weeks",
+          "average_weekly",
+          "load_status",
+          "load_change_percent",
+          "insights",
+          "suggested_actions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Compare Periods"
+      },
+      "description": "Compare training metrics between two time periods with percentage changes and insights.\n\nUse when:\n- User asks \"Compare this month to last month\" or \"How does this year compare to last year?\"\n- User wants to track progress over time\n- User needs to see if training volume has increased or decreased\n\nParameters:\n- period1_start (string, required): Start date of first period in YYYY-MM-DD format.\n- period1_end (string, required): End date of first period in YYYY-MM-DD format.\n- period2_start (string, required): Start date of second period in YYYY-MM-DD format.\n- period2_end (string, required): End date of second period in YYYY-MM-DD format.\n- type (string): Filter by activity type (Run, Ride, Swim, etc.). Leave empty for all types.\n\nReturns: Side-by-side comparison with activity count, distance, duration, pace for each period plus percentage changes and insights.\n\nExample: {\"period1_start\": \"2024-01-01\", \"period1_end\": \"2024-01-31\", \"period2_start\": \"2024-02-01\", \"period2_end\": \"2024-02-29\"}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "period1_start": {
+            "type": "string",
+            "description": "Start date of the first comparison period. Format: YYYY-MM-DD (e.g., 2024-01-01). Required."
+          },
+          "period1_end": {
+            "type": "string",
+            "description": "End date of the first comparison period. Format: YYYY-MM-DD (e.g., 2024-01-31). Required."
+          },
+          "period2_start": {
+            "type": "string",
+            "description": "Start date of the second comparison period. Format: YYYY-MM-DD (e.g., 2024-02-01). Required."
+          },
+          "period2_end": {
+            "type": "string",
+            "description": "End date of the second comparison period. Format: YYYY-MM-DD (e.g., 2024-02-29). Required."
+          },
+          "type": {
+            "type": "string",
+            "description": "Filter comparison to a specific activity type. Common values: Run, Ride, Swim. Leave empty to compare all activities."
+          }
+        },
+        "required": [
+          "period1_start",
+          "period1_end",
+          "period2_start",
+          "period2_end"
+        ],
+        "additionalProperties": false
+      },
+      "name": "compare_periods",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "period1": {
+            "type": "object",
+            "properties": {
+              "date_range": {
+                "type": "string"
+              },
+              "activity_count": {
+                "type": "integer"
+              },
+              "total_distance": {
+                "type": "string"
+              },
+              "total_duration": {
+                "type": "string"
+              },
+              "avg_pace": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "date_range",
+              "activity_count",
+              "total_distance",
+              "total_duration"
+            ],
+            "additionalProperties": false
+          },
+          "period2": {
+            "type": "object",
+            "properties": {
+              "date_range": {
+                "type": "string"
+              },
+              "activity_count": {
+                "type": "integer"
+              },
+              "total_distance": {
+                "type": "string"
+              },
+              "total_duration": {
+                "type": "string"
+              },
+              "avg_pace": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "date_range",
+              "activity_count",
+              "total_distance",
+              "total_duration"
+            ],
+            "additionalProperties": false
+          },
+          "change": {
+            "type": "object",
+            "properties": {
+              "activity_count": {
+                "type": "string"
+              },
+              "distance": {
+                "type": "string"
+              },
+              "duration": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "activity_count",
+              "distance",
+              "duration"
+            ],
+            "additionalProperties": false
+          },
+          "insights": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "suggested_actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "description",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "period1",
+          "period2",
+          "change"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Count Activities"
+      },
+      "description": "Count activities with optional filtering and grouping by type, month, or week.\n\nUse when:\n- User asks \"How many runs have I done?\" or \"Activity count by month\"\n- User wants to see training frequency over time\n- User needs activity breakdown by type\n\nParameters:\n- type (string): Filter by activity type (Run, Ride, Swim, etc.). Leave empty for all types.\n- start_date (string): Start date in YYYY-MM-DD format. Leave empty for all time.\n- end_date (string): End date in YYYY-MM-DD format. Leave empty for all time.\n- group_by (string): Group results by \"type\", \"month\", or \"week\". Omit for total count only.\n\nReturns: Total count and/or grouped counts with activity type breakdown.\n\nExample: {\"group_by\": \"type\"} or {\"type\": \"Run\", \"start_date\": \"2024-01-01\", \"group_by\": \"month\"}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Filter by activity type. Common values: Run, Ride, Swim, Walk, Hike. Leave empty to count all activity types."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Count activities on or after this date. Format: YYYY-MM-DD. Leave empty to include all historical activities."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Count activities on or before this date. Format: YYYY-MM-DD. Leave empty to include up to today."
+          },
+          "group_by": {
+            "type": "string",
+            "description": "How to group results. Valid values: 'type' (by activity type), 'month' (by calendar month), 'week' (by calendar week). Omit for single total count."
+          }
+        },
+        "additionalProperties": false
+      },
+      "name": "count_activities",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer"
+          },
+          "by_type": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "type",
+                "count"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "by_period": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "period": {
+                  "type": "string"
+                },
+                "total": {
+                  "type": "integer"
+                },
+                "by_type": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "required": [
+                "period",
+                "total"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "filter": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Find Activities"
+      },
+      "description": "Search and retrieve Strava activities with flexible filtering and sorting options.\n\nUse when:\n- User asks \"Show me my latest activity\" or \"What did I do last week?\"\n- User wants to find specific activities by type, date, or performance\n- User needs activity details by ID\n\nParameters:\n- query (string): Special queries: \"latest\", \"oldest\", \"fastest\", \"best\", \"longest\". Overrides other filters.\n- id (integer): Get a specific activity by its Strava ID.\n- type (string): Filter by activity type (Run, Ride, Swim, Walk, Hike, etc.).\n- start_date (string): Start date in YYYY-MM-DD format.\n- end_date (string): End date in YYYY-MM-DD format.\n- sort_by (string): Sort results by \"date\", \"distance\", \"duration\", \"pace\", or \"elevation\". Default: \"date\".\n- limit (integer): Number of activities to return. Default: 20, Max: 100.\n\nReturns: List of activities with id, name, type, date, distance, duration, pace, elevation, heartrate, and calories.\n\nExample: {\"query\": \"latest\"} or {\"type\": \"Run\", \"start_date\": \"2024-01-01\", \"sort_by\": \"distance\", \"limit\": 10}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Special query shortcuts: 'latest' (most recent), 'oldest' (first ever), 'fastest' or 'best' (highest pace), 'longest' (greatest distance). When set, overrides other filter parameters."
+          },
+          "id": {
+            "type": "integer",
+            "description": "Get a specific activity by its unique Strava activity ID. When set, overrides other parameters."
+          },
+          "type": {
+            "type": "string",
+            "description": "Filter by activity type. Common values: Run, Ride, Swim, Walk, Hike, VirtualRide, WeightTraining, Yoga."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Include activities on or after this date. Format: YYYY-MM-DD (e.g., 2024-01-15)."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Include activities on or before this date. Format: YYYY-MM-DD (e.g., 2024-12-31)."
+          },
+          "sort_by": {
+            "type": "string",
+            "description": "Sort results by this field. Valid values: date (newest first), distance (longest first), duration (longest first), pace (fastest first), elevation (most climbing first). Default: date."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum number of activities to return. Default: 20, Maximum: 100."
+          }
+        },
+        "additionalProperties": false
+      },
+      "name": "find_activities",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "activities": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string"
+                },
+                "distance": {
+                  "type": "string"
+                },
+                "duration": {
+                  "type": "string"
+                },
+                "pace": {
+                  "type": "string"
+                },
+                "elevation_gain": {
+                  "type": "string"
+                },
+                "avg_heartrate_bpm": {
+                  "type": "integer"
+                },
+                "max_heartrate_bpm": {
+                  "type": "integer"
+                },
+                "calories": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "total_matching": {
+            "type": "integer"
+          },
+          "insights": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "suggested_actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "description",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "activities"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get Activity Zones"
+      },
+      "description": "Get heart rate and power zone distribution for a specific activity.\n\nUse when:\n- User asks \"Show me the zones for my last run\" or \"What zones was I in during activity X?\"\n- User wants detailed zone breakdown for a single workout\n- User needs to analyze training intensity of a specific session\n\nParameters:\n- activity_id (integer, required): The Strava activity ID to analyze.\n\nReturns: Activity name/type, list of zones (heartrate and/or power) with buckets showing zone number, BPM/watt ranges, time spent, and percentage of total time. Includes training intensity insights.\n\nNote: Requires Strava Summit subscription for zone data to be available.\n\nExample: {\"activity_id\": 12345678901}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "integer",
+            "description": "The Strava activity ID to retrieve zones for. This is the unique numeric identifier visible in the activity URL on Strava. Required."
+          }
+        },
+        "required": [
+          "activity_id"
+        ],
+        "additionalProperties": false
+      },
+      "name": "get_activity_zones",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "integer"
+          },
+          "activity_name": {
+            "type": "string"
+          },
+          "activity_type": {
+            "type": "string"
+          },
+          "zones": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "sensor_based": {
+                  "type": "boolean"
+                },
+                "buckets": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "zone": {
+                        "type": "integer"
+                      },
+                      "min_value": {
+                        "type": "integer"
+                      },
+                      "max_value": {
+                        "type": "integer"
+                      },
+                      "time_spent": {
+                        "type": "string"
+                      },
+                      "percentage": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "zone",
+                      "min_value",
+                      "max_value",
+                      "time_spent",
+                      "percentage"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "total_time": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "sensor_based",
+                "buckets",
+                "total_time"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "insights": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "suggested_actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "description",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "activity_id",
+          "zones"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get Metrics Summary"
+      },
+      "description": "Get detailed statistics for specific metrics including totals, averages, minimums, and maximums.\n\nUse when:\n- User asks about specific metrics like \"What's my average heartrate?\" or \"Total calories burned\"\n- User wants detailed breakdowns of distance, duration, speed, heartrate, calories, cadence, or elevation\n- User needs min/max/average statistics for training analysis\n\nParameters:\n- metrics (array): Which metrics to include: \"distance\", \"duration\", \"speed\", \"heartrate\", \"calories\", \"cadence\", \"elevation\". Omit for all metrics.\n- type (string): Filter by activity type (Run, Ride, Swim, etc.). Leave empty for all types.\n- start_date (string): Start date in YYYY-MM-DD format. Leave empty for all time.\n- end_date (string): End date in YYYY-MM-DD format. Leave empty for all time.\n\nReturns: For each requested metric - total, average, min, max values plus activity count. Speed returns pace format (min/km).\n\nExample: {\"metrics\": [\"heartrate\", \"calories\"], \"type\": \"Run\"} or {\"metrics\": [\"distance\", \"elevation\"]}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metrics": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Which metrics to include in the response. Valid values: 'distance', 'duration', 'speed', 'heartrate', 'calories', 'cadence', 'elevation'. Omit or leave empty to include all available metrics."
+          },
+          "type": {
+            "type": "string",
+            "description": "Filter metrics to a specific activity type. Common values: Run, Ride, Swim, Walk, Hike. Leave empty to aggregate across all activity types."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Include activities on or after this date. Format: YYYY-MM-DD. Leave empty for all-time metrics."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Include activities on or before this date. Format: YYYY-MM-DD. Leave empty to include up to today."
+          }
+        },
+        "additionalProperties": false
+      },
+      "name": "get_metrics_summary",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "distance": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "total": {
+                "type": "string"
+              },
+              "average": {
+                "type": "string"
+              },
+              "min": {
+                "type": "string"
+              },
+              "max": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "total",
+              "average",
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "duration": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "total": {
+                "type": "string"
+              },
+              "average": {
+                "type": "string"
+              },
+              "min": {
+                "type": "string"
+              },
+              "max": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "total",
+              "average",
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "speed": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "avg_pace": {
+                "type": "string"
+              },
+              "fastest_pace": {
+                "type": "string"
+              },
+              "slowest_pace": {
+                "type": "string"
+              },
+              "max_speed_kmh": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "avg_pace",
+              "fastest_pace",
+              "slowest_pace",
+              "max_speed_kmh"
+            ],
+            "additionalProperties": false
+          },
+          "heartrate": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "average_bpm": {
+                "type": "integer"
+              },
+              "min_avg_bpm": {
+                "type": "integer"
+              },
+              "max_avg_bpm": {
+                "type": "integer"
+              },
+              "overall_max_bpm": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "average_bpm",
+              "min_avg_bpm",
+              "max_avg_bpm",
+              "overall_max_bpm"
+            ],
+            "additionalProperties": false
+          },
+          "calories": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "average": {
+                "type": "integer"
+              },
+              "min": {
+                "type": "integer"
+              },
+              "max": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "total",
+              "average",
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "cadence": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "average": {
+                "type": "integer"
+              },
+              "min": {
+                "type": "integer"
+              },
+              "max": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "average",
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "elevation": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "total": {
+                "type": "string"
+              },
+              "average": {
+                "type": "string"
+              },
+              "min": {
+                "type": "string"
+              },
+              "max": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "total",
+              "average",
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          },
+          "activity_count": {
+            "type": "integer"
+          },
+          "filter": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "activity_count"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get Personal Records"
+      },
+      "description": "Get personal best records across various categories including fastest, longest, and most intense activities.\n\nUse when:\n- User asks \"What are my PRs?\" or \"What's my longest run?\"\n- User wants to see their all-time best performances\n- User asks \"Show me my fastest activities\" or \"What's my elevation record?\"\n\nParameters:\n- type (string): Filter to a specific activity type (Run, Ride, Swim, etc.). Leave empty for overall bests.\n- categories (array): Which record categories to include: \"fastest\", \"longest_distance\", \"longest_duration\", \"highest_elevation\", \"most_calories\". Omit for all categories.\n\nReturns: List of personal records, each with category name, the activity details (id, name, date, etc.), the record value, and the metric type. Includes achievement insights.\n\nExample: {\"type\": \"Run\"} or {\"categories\": [\"fastest\", \"longest_distance\"]}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Filter records to a specific activity type. Common values: Run, Ride, Swim, Walk, Hike. Leave empty for best records across all activity types."
+          },
+          "categories": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Which record categories to include. Valid values: 'fastest' (best pace), 'longest_distance' (furthest), 'longest_duration' (most time), 'highest_elevation' (most climbing), 'most_calories' (highest calorie burn). Omit or leave empty for all categories."
+          }
+        },
+        "additionalProperties": false
+      },
+      "name": "get_personal_records",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "records": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "category": {
+                  "type": "string"
+                },
+                "activity": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "distance": {
+                      "type": "string"
+                    },
+                    "duration": {
+                      "type": "string"
+                    },
+                    "pace": {
+                      "type": "string"
+                    },
+                    "elevation_gain": {
+                      "type": "string"
+                    },
+                    "avg_heartrate_bpm": {
+                      "type": "integer"
+                    },
+                    "max_heartrate_bpm": {
+                      "type": "integer"
+                    },
+                    "calories": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "record_value": {
+                  "type": "string"
+                },
+                "record_metric": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "category",
+                "activity",
+                "record_value",
+                "record_metric"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "insights": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "suggested_actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "description",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "records",
+          "insights",
+          "suggested_actions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get Training Summary"
+      },
+      "description": "Get comprehensive training statistics including distance, duration, pace, heartrate, calories, and elevation.\n\nUse when:\n- User asks \"What's my total distance?\" or \"Training overview\"\n- User wants aggregate stats for all activities or a specific type/period\n- User needs to understand their overall training volume\n\nParameters:\n- type (string): Filter by activity type (Run, Ride, Swim, etc.). Leave empty for all types.\n- start_date (string): Start date in YYYY-MM-DD format. Leave empty for all time.\n- end_date (string): End date in YYYY-MM-DD format. Leave empty for all time.\n\nReturns: Activity count, total distance, total duration, average pace, average heartrate, total calories, and total elevation with insights.\n\nExample: {\"type\": \"Run\"} or {\"start_date\": \"2024-01-01\", \"end_date\": \"2024-12-31\"}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Filter statistics by activity type. Common values: Run, Ride, Swim, Walk, Hike. Leave empty for summary across all activity types."
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Include activities on or after this date. Format: YYYY-MM-DD. Leave empty for all-time statistics."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Include activities on or before this date. Format: YYYY-MM-DD. Leave empty to include up to today."
+          }
+        },
+        "additionalProperties": false
+      },
+      "name": "get_training_summary",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_count": {
+            "type": "integer"
+          },
+          "total_distance": {
+            "type": "string"
+          },
+          "total_duration": {
+            "type": "string"
+          },
+          "avg_pace": {
+            "type": "string"
+          },
+          "avg_heartrate": {
+            "type": "integer"
+          },
+          "total_calories": {
+            "type": "integer"
+          },
+          "total_elevation": {
+            "type": "string"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "insights": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "suggested_actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "description",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "activity_count",
+          "total_distance",
+          "total_duration"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Get Week Summary"
+      },
+      "description": "Get a detailed breakdown of training for a specific week including all activities and totals.\n\nUse when:\n- User asks \"How was my week?\" or \"This week's training\"\n- User wants to review recent training\n- User needs weekly volume breakdown\n\nParameters:\n- week (string): Which week to analyze: \"current\", \"last\", or ISO week format \"YYYY-Www\" (e.g., \"2024-W03\"). Default: \"current\".\n- type (string): Filter by activity type (Run, Ride, Swim, etc.). Leave empty for all types.\n\nReturns: Week label, date range, activity count, total distance, total duration, total calories, total elevation, list of activities, and comparison to average week.\n\nExample: {\"week\": \"current\"} or {\"week\": \"last\", \"type\": \"Run\"}",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "week": {
+            "type": "string",
+            "description": "Which week to summarize. Valid values: 'current' (this week), 'last' (previous week), or ISO week format 'YYYY-Www' (e.g., '2024-W03' for the 3rd week of 2024). Default: current."
+          },
+          "type": {
+            "type": "string",
+            "description": "Filter summary to a specific activity type. Common values: Run, Ride, Swim, Walk, Hike. Leave empty to include all activity types."
+          }
+        },
+        "additionalProperties": false
+      },
+      "name": "get_week_summary",
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "week": {
+            "type": "string"
+          },
+          "date_range": {
+            "type": "string"
+          },
+          "activity_count": {
+            "type": "integer"
+          },
+          "total_distance": {
+            "type": "string"
+          },
+          "total_duration": {
+            "type": "string"
+          },
+          "total_calories": {
+            "type": "integer"
+          },
+          "total_elevation": {
+            "type": "string"
+          },
+          "activities": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "date": {
+                  "type": "string"
+                },
+                "distance": {
+                  "type": "string"
+                },
+                "duration": {
+                  "type": "string"
+                },
+                "pace": {
+                  "type": "string"
+                },
+                "elevation_gain": {
+                  "type": "string"
+                },
+                "avg_heartrate_bpm": {
+                  "type": "integer"
+                },
+                "max_heartrate_bpm": {
+                  "type": "integer"
+                },
+                "calories": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "compared_to_avg": {
+            "type": "string"
+          },
+          "insights": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "suggested_actions": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tool",
+                "description",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "week",
+          "date_range",
+          "activity_count",
+          "total_distance",
+          "total_duration"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "call_samples": {
+    "analyze_progress": {
+      "args": {
+        "type": "Ride",
+        "metric": "distance",
+        "timeframe": "year"
+      },
+      "isError": false,
+      "content_text": "{\"change_percent\":0,\"current_period\":{\"activity_count\":0,\"date_range\":\"2026-09-24 to 2026-12-23\",\"value\":\"0 m\"},\"insights\":null,\"metric\":\"distance\",\"previous_period\":{\"activity_count\":0,\"date_range\":\"2026-06-25 to 2026-09-23\",\"value\":\"0 m\"},\"suggested_actions\":[{\"description\":\"See your all-time bests\",\"priority\":\"medium\",\"tool\":\"get_personal_records\"},{\"description\":\"Find specific activities to analyze\",\"priority\":\"low\",\"tool\":\"find_activities\"}],\"timeframe\":\"year\",\"trend\":\"insufficient_data\",\"type\":\"Ride\"}",
+      "structuredContent": {
+        "change_percent": 0,
+        "current_period": {
+          "activity_count": 0,
+          "date_range": "2026-09-24 to 2026-12-23",
+          "value": "0 m"
+        },
+        "insights": null,
+        "metric": "distance",
+        "previous_period": {
+          "activity_count": 0,
+          "date_range": "2026-06-25 to 2026-09-23",
+          "value": "0 m"
+        },
+        "suggested_actions": [
+          {
+            "description": "See your all-time bests",
+            "priority": "medium",
+            "tool": "get_personal_records"
+          },
+          {
+            "description": "Find specific activities to analyze",
+            "priority": "low",
+            "tool": "find_activities"
+          }
+        ],
+        "timeframe": "year",
+        "trend": "insufficient_data",
+        "type": "Ride"
+      }
+    },
+    "analyze_zones": {
+      "args": {
+        "type": "Ride",
+        "zone_type": "heartrate",
+        "start_date": "2023-01-01",
+        "end_date": "2026-04-18"
+      },
+      "isError": false,
+      "content_text": "{\"activity_count\":522,\"filter\":\"[type=Ride date=2023-01-01 to 2026-04-18]\",\"insights\":[{\"message\":\"Only 67% of training is in easy zones (Z1-Z2). Consider more aerobic base training.\",\"type\":\"suggestion\"},{\"message\":\"Strong aerobic base building with good Zone 2 volume\",\"type\":\"achievement\"}],\"suggested_actions\":[{\"description\":\"Review overall training load\",\"priority\":\"medium\",\"tool\":\"check_training_load\"},{\"description\":\"Drill into a specific activity's zones\",\"priority\":\"low\",\"tool\":\"get_activity_zones\"}],\"total_time\":\"365h 32m\",\"zone_type\":\"heartrate\",\"zones\":[{\"activity_count\":522,\"avg_time_per_activity\":\"4m 30s\",\"percentage_of_total\":10.741444650213424,\"total_time\":\"39h 15m\",\"zone\":1},{\"activity_count\":522,\"avg_time_per_activity\":\"23m 30s\",\"percentage_of_total\":55.94404265877162,\"total_time\":\"204h 29m\",\"zone\":2},{\"activity_count\":522,\"avg_time_per_activity\":\"12m 17s\",\"percentage_of_total\":29.261032683324583,\"total_time\":\"106h 57m\",\"zone\":3},{\"activity_count\":522,\"avg_time_per_activity\":\"1m 42s\",\"percentage_of_total\":4.051124261074479,\"total_time\":\"14h 48m\",\"zone\":4},{\"activity_count\":522,\"avg_time_per_activity\":\"-\",\"percentage_of_total\":0.0023557466158939944,\"total_time\":\"31s\",\"zone\":5}]}",
+      "structuredContent": {
+        "activity_count": 522,
+        "filter": "[type=Ride date=2023-01-01 to 2026-04-18]",
+        "insights": [
+          {
+            "message": "Only 67% of training is in easy zones (Z1-Z2). Consider more aerobic base training.",
+            "type": "suggestion"
+          },
+          {
+            "message": "Strong aerobic base building with good Zone 2 volume",
+            "type": "achievement"
+          }
+        ],
+        "suggested_actions": [
+          {
+            "description": "Review overall training load",
+            "priority": "medium",
+            "tool": "check_training_load"
+          },
+          {
+            "description": "Drill into a specific activity's zones",
+            "priority": "low",
+            "tool": "get_activity_zones"
+          }
+        ],
+        "total_time": "365h 32m",
+        "zone_type": "heartrate",
+        "zones": [
+          {
+            "activity_count": 522,
+            "avg_time_per_activity": "4m 30s",
+            "percentage_of_total": 10.741444650213424,
+            "total_time": "39h 15m",
+            "zone": 1
+          },
+          {
+            "activity_count": 522,
+            "avg_time_per_activity": "23m 30s",
+            "percentage_of_total": 55.94404265877162,
+            "total_time": "204h 29m",
+            "zone": 2
+          },
+          {
+            "activity_count": 522,
+            "avg_time_per_activity": "12m 17s",
+            "percentage_of_total": 29.261032683324583,
+            "total_time": "106h 57m",
+            "zone": 3
+          },
+          {
+            "activity_count": 522,
+            "avg_time_per_activity": "1m 42s",
+            "percentage_of_total": 4.051124261074479,
+            "total_time": "14h 48m",
+            "zone": 4
+          },
+          {
+            "activity_count": 522,
+            "avg_time_per_activity": "-",
+            "percentage_of_total": 0.0023557466158939944,
+            "total_time": "31s",
+            "zone": 5
+          }
+        ]
+      }
+    },
+    "check_training_load": {
+      "args": {
+        "type": "Ride",
+        "weeks": 8
+      },
+      "isError": false,
+      "content_text": "{\"average_weekly\":{\"activity_count\":0,\"total_distance\":\"0 m\",\"total_duration\":\"0s\",\"total_elevation\":\"0m\"},\"current_week\":{\"activity_count\":0,\"total_distance\":\"0 m\",\"total_duration\":\"0s\",\"total_elevation\":\"0m\"},\"insights\":null,\"load_change_percent\":0,\"load_status\":\"insufficient_data\",\"recent_weeks\":[],\"suggested_actions\":[{\"description\":\"Analyze training load trends\",\"priority\":\"high\",\"tool\":\"check_training_load\"},{\"description\":\"Compare with last week or last month\",\"priority\":\"medium\",\"tool\":\"compare_periods\"}]}",
+      "structuredContent": {
+        "average_weekly": {
+          "activity_count": 0,
+          "total_distance": "0 m",
+          "total_duration": "0s",
+          "total_elevation": "0m"
+        },
+        "current_week": {
+          "activity_count": 0,
+          "total_distance": "0 m",
+          "total_duration": "0s",
+          "total_elevation": "0m"
+        },
+        "insights": null,
+        "load_change_percent": 0,
+        "load_status": "insufficient_data",
+        "recent_weeks": [],
+        "suggested_actions": [
+          {
+            "description": "Analyze training load trends",
+            "priority": "high",
+            "tool": "check_training_load"
+          },
+          {
+            "description": "Compare with last week or last month",
+            "priority": "medium",
+            "tool": "compare_periods"
+          }
+        ]
+      }
+    },
+    "compare_periods": {
+      "args": {
+        "period1_start": "2025-01-01",
+        "period1_end": "2025-04-18",
+        "period2_start": "2026-01-01",
+        "period2_end": "2026-04-18",
+        "type": "Ride"
+      },
+      "isError": false,
+      "content_text": "{\"change\":{\"activity_count\":\"-17 (-35%)\",\"distance\":\"-216.97 km (-38%)\",\"duration\":\"19h 16m (-42%)\"},\"insights\":[{\"message\":\"Activity frequency decreased by 35%\",\"type\":\"warning\"},{\"message\":\"Total distance decreased by 38%\",\"type\":\"trend\"}],\"period1\":{\"activity_count\":49,\"avg_pace\":\"3:53/km\",\"date_range\":\"2025-01-01 to 2025-04-18\",\"total_distance\":\"574.98 km\",\"total_duration\":\"45h 58m\"},\"period2\":{\"activity_count\":32,\"avg_pace\":\"3:44/km\",\"date_range\":\"2026-01-01 to 2026-04-18\",\"total_distance\":\"358.01 km\",\"total_duration\":\"26h 41m\"},\"suggested_actions\":[{\"description\":\"Get detailed progress analysis\",\"priority\":\"high\",\"tool\":\"analyze_progress\"},{\"description\":\"Understand training volume changes\",\"priority\":\"medium\",\"tool\":\"check_training_load\"}]}",
+      "structuredContent": {
+        "change": {
+          "activity_count": "-17 (-35%)",
+          "distance": "-216.97 km (-38%)",
+          "duration": "19h 16m (-42%)"
+        },
+        "insights": [
+          {
+            "message": "Activity frequency decreased by 35%",
+            "type": "warning"
+          },
+          {
+            "message": "Total distance decreased by 38%",
+            "type": "trend"
+          }
+        ],
+        "period1": {
+          "activity_count": 49,
+          "avg_pace": "3:53/km",
+          "date_range": "2025-01-01 to 2025-04-18",
+          "total_distance": "574.98 km",
+          "total_duration": "45h 58m"
+        },
+        "period2": {
+          "activity_count": 32,
+          "avg_pace": "3:44/km",
+          "date_range": "2026-01-01 to 2026-04-18",
+          "total_distance": "358.01 km",
+          "total_duration": "26h 41m"
+        },
+        "suggested_actions": [
+          {
+            "description": "Get detailed progress analysis",
+            "priority": "high",
+            "tool": "analyze_progress"
+          },
+          {
+            "description": "Understand training volume changes",
+            "priority": "medium",
+            "tool": "check_training_load"
+          }
+        ]
+      }
+    },
+    "count_activities": {
+      "args": {
+        "type": "Ride",
+        "group_by": "month",
+        "start_date": "2025-01-01",
+        "end_date": "2026-04-18"
+      },
+      "isError": false,
+      "content_text": "{\"by_period\":[{\"by_type\":{\"Ride\":187,\"Walk\":433,\"Workout\":2},\"period\":\"\",\"total\":622}],\"count\":622,\"filter\":\"[type=Ride date=2025-01-01 to 2026-04-18]\"}",
+      "structuredContent": {
+        "by_period": [
+          {
+            "by_type": {
+              "Ride": 187,
+              "Walk": 433,
+              "Workout": 2
+            },
+            "period": "",
+            "total": 622
+          }
+        ],
+        "count": 622,
+        "filter": "[type=Ride date=2025-01-01 to 2026-04-18]"
+      }
+    },
+    "find_activities": {
+      "args": {
+        "type": "Ride",
+        "sort_by": "distance",
+        "limit": 5
+      },
+      "isError": false,
+      "content_text": "{\"activities\":[{\"calories\":3109,\"date\":\"2014-06-02\",\"distance\":\"171.28 km\",\"duration\":\"6h 42m\",\"elevation_gain\":\"834m\",\"id\":151435888,\"name\":\"ALC Day #2\",\"pace\":\"2:21/km\",\"type\":\"Ride\"},{\"avg_heartrate_bpm\":141,\"calories\":5045,\"date\":\"2015-06-01\",\"distance\":\"167.43 km\",\"duration\":\"6h 20m\",\"elevation_gain\":\"1267m\",\"id\":321410146,\"max_heartrate_bpm\":170,\"name\":\"AIDS Lifecycle Day 2\",\"pace\":\"2:16/km\",\"type\":\"Ride\"},{\"calories\":3217,\"date\":\"2014-06-04\",\"distance\":\"143.02 km\",\"duration\":\"5h 53m\",\"elevation_gain\":\"1831m\",\"id\":151435856,\"name\":\"ALC Day #4\",\"pace\":\"2:28/km\",\"type\":\"Ride\"},{\"calories\":2704,\"date\":\"2014-06-06\",\"distance\":\"140.34 km\",\"duration\":\"5h 46m\",\"elevation_gain\":\"1194m\",\"id\":151435874,\"name\":\"ALC Day #6\",\"pace\":\"2:28/km\",\"type\":\"Ride\"},{\"calories\":2946,\"date\":\"2014-06-01\",\"distance\":\"134.48 km\",\"duration\":\"6h 7m\",\"elevation_gain\":\"1755m\",\"id\":151435893,\"name\":\"ALC Day #1\",\"pace\":\"2:44/km\",\"type\":\"Ride\"}],\"suggested_actions\":[{\"description\":\"Get aggregate stats for these activities\",\"priority\":\"medium\",\"tool\":\"get_training_summary\"},{\"description\":\"See training intensity distribution\",\"priority\":\"medium\",\"tool\":\"analyze_zones\"}],\"total_matching\":5}",
+      "structuredContent": {
+        "activities": [
+          {
+            "calories": 3109,
+            "date": "2014-06-02",
+            "distance": "171.28 km",
+            "duration": "6h 42m",
+            "elevation_gain": "834m",
+            "id": 151435888,
+            "name": "ALC Day #2",
+            "pace": "2:21/km",
+            "type": "Ride"
+          },
+          {
+            "avg_heartrate_bpm": 141,
+            "calories": 5045,
+            "date": "2015-06-01",
+            "distance": "167.43 km",
+            "duration": "6h 20m",
+            "elevation_gain": "1267m",
+            "id": 321410146,
+            "max_heartrate_bpm": 170,
+            "name": "AIDS Lifecycle Day 2",
+            "pace": "2:16/km",
+            "type": "Ride"
+          },
+          {
+            "calories": 3217,
+            "date": "2014-06-04",
+            "distance": "143.02 km",
+            "duration": "5h 53m",
+            "elevation_gain": "1831m",
+            "id": 151435856,
+            "name": "ALC Day #4",
+            "pace": "2:28/km",
+            "type": "Ride"
+          },
+          {
+            "calories": 2704,
+            "date": "2014-06-06",
+            "distance": "140.34 km",
+            "duration": "5h 46m",
+            "elevation_gain": "1194m",
+            "id": 151435874,
+            "name": "ALC Day #6",
+            "pace": "2:28/km",
+            "type": "Ride"
+          },
+          {
+            "calories": 2946,
+            "date": "2014-06-01",
+            "distance": "134.48 km",
+            "duration": "6h 7m",
+            "elevation_gain": "1755m",
+            "id": 151435893,
+            "name": "ALC Day #1",
+            "pace": "2:44/km",
+            "type": "Ride"
+          }
+        ],
+        "suggested_actions": [
+          {
+            "description": "Get aggregate stats for these activities",
+            "priority": "medium",
+            "tool": "get_training_summary"
+          },
+          {
+            "description": "See training intensity distribution",
+            "priority": "medium",
+            "tool": "analyze_zones"
+          }
+        ],
+        "total_matching": 5
+      }
+    },
+    "get_activity_zones": {
+      "args": {
+        "activity_id": 8633573326
+      },
+      "isError": false,
+      "content_text": "{\"activity_id\":8633573326,\"activity_name\":\"Afternoon Ride\",\"activity_type\":\"Ride\",\"insights\":[{\"message\":\"98% of training is in easy zones. Consider adding intensity work for fitness gains.\",\"type\":\"suggestion\"},{\"message\":\"Strong aerobic base building with good Zone 2 volume\",\"type\":\"achievement\"}],\"suggested_actions\":[{\"description\":\"Review overall training load\",\"priority\":\"medium\",\"tool\":\"check_training_load\"},{\"description\":\"Drill into a specific activity's zones\",\"priority\":\"low\",\"tool\":\"get_activity_zones\"}],\"zones\":[{\"buckets\":[{\"max_value\":106,\"min_value\":0,\"percentage\":29.327760362243122,\"time_spent\":\"14m 2s\",\"zone\":1},{\"max_value\":140,\"min_value\":107,\"percentage\":68.89585510275165,\"time_spent\":\"32m 58s\",\"zone\":2},{\"max_value\":158,\"min_value\":141,\"percentage\":1.7763845350052248,\"time_spent\":\"51s\",\"zone\":3},{\"max_value\":175,\"min_value\":159,\"percentage\":0,\"time_spent\":\"-\",\"zone\":4},{\"max_value\":-1,\"min_value\":176,\"percentage\":0,\"time_spent\":\"-\",\"zone\":5}],\"sensor_based\":true,\"total_time\":\"47m 51s\",\"type\":\"heartrate\"},{\"buckets\":[{\"max_value\":0,\"min_value\":0,\"percentage\":12.016718913270637,\"time_spent\":\"5m 45s\",\"zone\":1},{\"max_value\":50,\"min_value\":0,\"percentage\":30.198537095088817,\"time_spent\":\"14m 27s\",\"zone\":2},{\"max_value\":100,\"min_value\":50,\"percentage\":35.28387321490769,\"time_spent\":\"16m 53s\",\"zone\":3},{\"max_value\":150,\"min_value\":100,\"percentage\":10.79763148728666,\"time_spent\":\"5m 10s\",\"zone\":4},{\"max_value\":200,\"min_value\":150,\"percentage\":3.378613723441309,\"time_spent\":\"1m 37s\",\"zone\":5},{\"max_value\":250,\"min_value\":200,\"percentage\":0.8707767328456983,\"time_spent\":\"25s\",\"zone\":6},{\"max_value\":300,\"min_value\":250,\"percentage\":0.557297109021247,\"time_spent\":\"16s\",\"zone\":7},{\"max_value\":350,\"min_value\":300,\"percentage\":1.5673981191222568,\"time_spent\":\"45s\",\"zone\":8},{\"max_value\":400,\"min_value\":350,\"percentage\":3.0303030303030303,\"time_spent\":\"1m 27s\",\"zone\":9},{\"max_value\":450,\"min_value\":400,\"percentage\":1.1494252873563218,\"time_spent\":\"33s\",\"zone\":10},{\"max_value\":-1,\"min_value\":450,\"percentage\":1.1494252873563218,\"time_spent\":\"33s\",\"zone\":11}],\"sensor_based\":false,\"total_time\":\"47m 51s\",\"type\":\"power\"}]}",
+      "structuredContent": {
+        "activity_id": 8633573326,
+        "activity_name": "Afternoon Ride",
+        "activity_type": "Ride",
+        "insights": [
+          {
+            "message": "98% of training is in easy zones. Consider adding intensity work for fitness gains.",
+            "type": "suggestion"
+          },
+          {
+            "message": "Strong aerobic base building with good Zone 2 volume",
+            "type": "achievement"
+          }
+        ],
+        "suggested_actions": [
+          {
+            "description": "Review overall training load",
+            "priority": "medium",
+            "tool": "check_training_load"
+          },
+          {
+            "description": "Drill into a specific activity's zones",
+            "priority": "low",
+            "tool": "get_activity_zones"
+          }
+        ],
+        "zones": [
+          {
+            "buckets": [
+              {
+                "max_value": 106,
+                "min_value": 0,
+                "percentage": 29.327760362243122,
+                "time_spent": "14m 2s",
+                "zone": 1
+              },
+              {
+                "max_value": 140,
+                "min_value": 107,
+                "percentage": 68.89585510275165,
+                "time_spent": "32m 58s",
+                "zone": 2
+              },
+              {
+                "max_value": 158,
+                "min_value": 141,
+                "percentage": 1.7763845350052248,
+                "time_spent": "51s",
+                "zone": 3
+              },
+              {
+                "max_value": 175,
+                "min_value": 159,
+                "percentage": 0,
+                "time_spent": "-",
+                "zone": 4
+              },
+              {
+                "max_value": -1,
+                "min_value": 176,
+                "percentage": 0,
+                "time_spent": "-",
+                "zone": 5
+              }
+            ],
+            "sensor_based": true,
+            "total_time": "47m 51s",
+            "type": "heartrate"
+          },
+          {
+            "buckets": [
+              {
+                "max_value": 0,
+                "min_value": 0,
+                "percentage": 12.016718913270637,
+                "time_spent": "5m 45s",
+                "zone": 1
+              },
+              {
+                "max_value": 50,
+                "min_value": 0,
+                "percentage": 30.198537095088817,
+                "time_spent": "14m 27s",
+                "zone": 2
+              },
+              {
+                "max_value": 100,
+                "min_value": 50,
+                "percentage": 35.28387321490769,
+                "time_spent": "16m 53s",
+                "zone": 3
+              },
+              {
+                "max_value": 150,
+                "min_value": 100,
+                "percentage": 10.79763148728666,
+                "time_spent": "5m 10s",
+                "zone": 4
+              },
+              {
+                "max_value": 200,
+                "min_value": 150,
+                "percentage": 3.378613723441309,
+                "time_spent": "1m 37s",
+                "zone": 5
+              },
+              {
+                "max_value": 250,
+                "min_value": 200,
+                "percentage": 0.8707767328456983,
+                "time_spent": "25s",
+                "zone": 6
+              },
+              {
+                "max_value": 300,
+                "min_value": 250,
+                "percentage": 0.557297109021247,
+                "time_spent": "16s",
+                "zone": 7
+              },
+              {
+                "max_value": 350,
+                "min_value": 300,
+                "percentage": 1.5673981191222568,
+                "time_spent": "45s",
+                "zone": 8
+              },
+              {
+                "max_value": 400,
+                "min_value": 350,
+                "percentage": 3.0303030303030303,
+                "time_spent": "1m 27s",
+                "zone": 9
+              },
+              {
+                "max_value": 450,
+                "min_value": 400,
+                "percentage": 1.1494252873563218,
+                "time_spent": "33s",
+                "zone": 10
+              },
+              {
+                "max_value": -1,
+                "min_value": 450,
+                "percentage": 1.1494252873563218,
+                "time_spent": "33s",
+                "zone": 11
+              }
+            ],
+            "sensor_based": false,
+            "total_time": "47m 51s",
+            "type": "power"
+          }
+        ]
+      }
+    },
+    "get_metrics_summary": {
+      "args": {
+        "type": "Ride",
+        "start_date": "2025-01-01",
+        "end_date": "2026-04-18"
+      },
+      "isError": false,
+      "content_text": "{\"activity_count\":187,\"cadence\":{\"average\":0,\"max\":0,\"min\":0},\"calories\":{\"average\":331,\"max\":723,\"min\":11,\"total\":61899},\"distance\":{\"average\":\"11.74 km\",\"max\":\"43.45 km\",\"min\":\"262 m\",\"total\":\"2194.67 km\"},\"duration\":{\"average\":\"53m 1s\",\"max\":\"2h 1m\",\"min\":\"1m 54s\",\"total\":\"165h 16m\"},\"elevation\":{\"average\":\"207 m\",\"max\":\"514 m\",\"min\":\"3 m\",\"total\":\"37753 m\"},\"filter\":\"[type=Ride date=2025-01-01 to 2026-04-18]\",\"heartrate\":{\"average_bpm\":126,\"max_avg_bpm\":146,\"min_avg_bpm\":84,\"overall_max_bpm\":176},\"speed\":{\"avg_pace\":\"3:36/km\",\"fastest_pace\":\"1:04/km\",\"max_speed_kmh\":77.76,\"slowest_pace\":\"22:06/km\"}}",
+      "structuredContent": {
+        "activity_count": 187,
+        "cadence": {
+          "average": 0,
+          "max": 0,
+          "min": 0
+        },
+        "calories": {
+          "average": 331,
+          "max": 723,
+          "min": 11,
+          "total": 61899
+        },
+        "distance": {
+          "average": "11.74 km",
+          "max": "43.45 km",
+          "min": "262 m",
+          "total": "2194.67 km"
+        },
+        "duration": {
+          "average": "53m 1s",
+          "max": "2h 1m",
+          "min": "1m 54s",
+          "total": "165h 16m"
+        },
+        "elevation": {
+          "average": "207 m",
+          "max": "514 m",
+          "min": "3 m",
+          "total": "37753 m"
+        },
+        "filter": "[type=Ride date=2025-01-01 to 2026-04-18]",
+        "heartrate": {
+          "average_bpm": 126,
+          "max_avg_bpm": 146,
+          "min_avg_bpm": 84,
+          "overall_max_bpm": 176
+        },
+        "speed": {
+          "avg_pace": "3:36/km",
+          "fastest_pace": "1:04/km",
+          "max_speed_kmh": 77.76,
+          "slowest_pace": "22:06/km"
+        }
+      }
+    },
+    "get_personal_records": {
+      "args": {
+        "type": "Ride"
+      },
+      "isError": false,
+      "content_text": "{\"insights\":[{\"message\":\"Found 5 personal records for Ride\",\"type\":\"achievement\"}],\"records\":[{\"activity\":{\"avg_heartrate_bpm\":110,\"calories\":50,\"date\":\"2024-09-30\",\"distance\":\"2.79 km\",\"duration\":\"2m 38s\",\"elevation_gain\":\"56m\",\"id\":12540587289,\"max_heartrate_bpm\":132,\"name\":\"Morning Ride\",\"pace\":\"0:56/km\",\"type\":\"Ride\"},\"category\":\"fastest\",\"record_metric\":\"pace\",\"record_value\":\"0:56/km\"},{\"activity\":{\"calories\":3109,\"date\":\"2014-06-02\",\"distance\":\"171.28 km\",\"duration\":\"6h 42m\",\"elevation_gain\":\"834m\",\"id\":151435888,\"name\":\"ALC Day #2\",\"pace\":\"2:21/km\",\"type\":\"Ride\"},\"category\":\"longest_distance\",\"record_metric\":\"distance\",\"record_value\":\"171.28 km\"},{\"activity\":{\"calories\":1038,\"date\":\"2009-07-13\",\"distance\":\"81.31 km\",\"duration\":\"10h 20m\",\"elevation_gain\":\"405m\",\"id\":57095252,\"name\":\"07/13/2009 Chicago, IL\",\"pace\":\"7:37/km\",\"type\":\"Ride\"},\"category\":\"longest_duration\",\"record_metric\":\"duration\",\"record_value\":\"10h 20m\"},{\"activity\":{\"calories\":3217,\"date\":\"2014-06-04\",\"distance\":\"143.02 km\",\"duration\":\"5h 53m\",\"elevation_gain\":\"1831m\",\"id\":151435856,\"name\":\"ALC Day #4\",\"pace\":\"2:28/km\",\"type\":\"Ride\"},\"category\":\"highest_elevation\",\"record_metric\":\"elevation\",\"record_value\":\"1831 m\"},{\"activity\":{\"avg_heartrate_bpm\":141,\"calories\":5045,\"date\":\"2015-06-01\",\"distance\":\"167.43 km\",\"duration\":\"6h 20m\",\"elevation_gain\":\"1267m\",\"id\":321410146,\"max_heartrate_bpm\":170,\"name\":\"AIDS Lifecycle Day 2\",\"pace\":\"2:16/km\",\"type\":\"Ride\"},\"category\":\"most_calories\",\"record_metric\":\"calories\",\"record_value\":\"5,045 kcal\"}],\"suggested_actions\":[{\"description\":\"Find activities near your records\",\"priority\":\"medium\",\"tool\":\"find_activities\"},{\"description\":\"See if you're trending toward new PRs\",\"priority\":\"high\",\"tool\":\"analyze_progress\"}],\"type\":\"Ride\"}",
+      "structuredContent": {
+        "insights": [
+          {
+            "message": "Found 5 personal records for Ride",
+            "type": "achievement"
+          }
+        ],
+        "records": [
+          {
+            "activity": {
+              "avg_heartrate_bpm": 110,
+              "calories": 50,
+              "date": "2024-09-30",
+              "distance": "2.79 km",
+              "duration": "2m 38s",
+              "elevation_gain": "56m",
+              "id": 12540587289,
+              "max_heartrate_bpm": 132,
+              "name": "Morning Ride",
+              "pace": "0:56/km",
+              "type": "Ride"
+            },
+            "category": "fastest",
+            "record_metric": "pace",
+            "record_value": "0:56/km"
+          },
+          {
+            "activity": {
+              "calories": 3109,
+              "date": "2014-06-02",
+              "distance": "171.28 km",
+              "duration": "6h 42m",
+              "elevation_gain": "834m",
+              "id": 151435888,
+              "name": "ALC Day #2",
+              "pace": "2:21/km",
+              "type": "Ride"
+            },
+            "category": "longest_distance",
+            "record_metric": "distance",
+            "record_value": "171.28 km"
+          },
+          {
+            "activity": {
+              "calories": 1038,
+              "date": "2009-07-13",
+              "distance": "81.31 km",
+              "duration": "10h 20m",
+              "elevation_gain": "405m",
+              "id": 57095252,
+              "name": "07/13/2009 Chicago, IL",
+              "pace": "7:37/km",
+              "type": "Ride"
+            },
+            "category": "longest_duration",
+            "record_metric": "duration",
+            "record_value": "10h 20m"
+          },
+          {
+            "activity": {
+              "calories": 3217,
+              "date": "2014-06-04",
+              "distance": "143.02 km",
+              "duration": "5h 53m",
+              "elevation_gain": "1831m",
+              "id": 151435856,
+              "name": "ALC Day #4",
+              "pace": "2:28/km",
+              "type": "Ride"
+            },
+            "category": "highest_elevation",
+            "record_metric": "elevation",
+            "record_value": "1831 m"
+          },
+          {
+            "activity": {
+              "avg_heartrate_bpm": 141,
+              "calories": 5045,
+              "date": "2015-06-01",
+              "distance": "167.43 km",
+              "duration": "6h 20m",
+              "elevation_gain": "1267m",
+              "id": 321410146,
+              "max_heartrate_bpm": 170,
+              "name": "AIDS Lifecycle Day 2",
+              "pace": "2:16/km",
+              "type": "Ride"
+            },
+            "category": "most_calories",
+            "record_metric": "calories",
+            "record_value": "5,045 kcal"
+          }
+        ],
+        "suggested_actions": [
+          {
+            "description": "Find activities near your records",
+            "priority": "medium",
+            "tool": "find_activities"
+          },
+          {
+            "description": "See if you're trending toward new PRs",
+            "priority": "high",
+            "tool": "analyze_progress"
+          }
+        ],
+        "type": "Ride"
+      }
+    },
+    "get_training_summary": {
+      "args": {
+        "type": "Ride",
+        "start_date": "2025-01-01",
+        "end_date": "2026-04-18"
+      },
+      "isError": false,
+      "content_text": "{\"activity_count\":187,\"avg_heartrate\":126,\"avg_pace\":\"3:36/km\",\"filter\":\"[type=Ride date=2025-01-01 to 2026-04-18]\",\"insights\":[{\"message\":\"Average 11.7 km per activity\",\"type\":\"trend\"}],\"suggested_actions\":[{\"description\":\"Compare with a previous period\",\"priority\":\"high\",\"tool\":\"compare_periods\"},{\"description\":\"Check if you're improving\",\"priority\":\"high\",\"tool\":\"analyze_progress\"}],\"total_calories\":61899,\"total_distance\":\"2194.67 km\",\"total_duration\":\"165h 16m\",\"total_elevation\":\"37753m\"}",
+      "structuredContent": {
+        "activity_count": 187,
+        "avg_heartrate": 126,
+        "avg_pace": "3:36/km",
+        "filter": "[type=Ride date=2025-01-01 to 2026-04-18]",
+        "insights": [
+          {
+            "message": "Average 11.7 km per activity",
+            "type": "trend"
+          }
+        ],
+        "suggested_actions": [
+          {
+            "description": "Compare with a previous period",
+            "priority": "high",
+            "tool": "compare_periods"
+          },
+          {
+            "description": "Check if you're improving",
+            "priority": "high",
+            "tool": "analyze_progress"
+          }
+        ],
+        "total_calories": 61899,
+        "total_distance": "2194.67 km",
+        "total_duration": "165h 16m",
+        "total_elevation": "37753m"
+      }
+    },
+    "get_week_summary": {
+      "args": {
+        "type": "Ride",
+        "week": "last"
+      },
+      "isError": false,
+      "content_text": "{\"activity_count\":0,\"date_range\":\"2026-12-14 to 2026-12-20\",\"insights\":[{\"message\":\"No activities recorded this week yet\",\"type\":\"suggestion\"}],\"suggested_actions\":[{\"description\":\"Analyze training load trends\",\"priority\":\"high\",\"tool\":\"check_training_load\"},{\"description\":\"Compare with last week or last month\",\"priority\":\"medium\",\"tool\":\"compare_periods\"}],\"total_distance\":\"0 m\",\"total_duration\":\"0s\",\"total_elevation\":\"0m\",\"week\":\"2026-W50\"}",
+      "structuredContent": {
+        "activity_count": 0,
+        "date_range": "2026-12-14 to 2026-12-20",
+        "insights": [
+          {
+            "message": "No activities recorded this week yet",
+            "type": "suggestion"
+          }
+        ],
+        "suggested_actions": [
+          {
+            "description": "Analyze training load trends",
+            "priority": "high",
+            "tool": "check_training_load"
+          },
+          {
+            "description": "Compare with last week or last month",
+            "priority": "medium",
+            "tool": "compare_periods"
+          }
+        ],
+        "total_distance": "0 m",
+        "total_duration": "0s",
+        "total_elevation": "0m",
+        "week": "2026-W50"
+      }
+    }
+  }
+}
