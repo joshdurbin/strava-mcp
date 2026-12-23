@@ -1,0 +1,73 @@
+# One-shot SQLite -> Postgres importer Job (PLAN.md §5.2, §6.1).
+#
+# Deliberately NOT part of charts/strava-mcp: the importer runs once, from a
+# workstation, against a production data snapshot, and must not be subject to
+# GitOps drift. Edit the placeholders below (image tag, namespace, secret
+# name, PVC claim, sqlite path), then:
+#
+#   kubectl apply -f deploy/sqlite-import-job.yaml
+#   kubectl logs -f job/strava-mcp-sqlite-to-postgres -n strava-mcp
+#   kubectl delete job strava-mcp-sqlite-to-postgres -n strava-mcp   # when done
+#
+# The Job reads the SQLite file read-only and writes to Postgres using
+# DATABASE_URL from the same Secret the chart uses. The target Postgres must
+# already have the schema applied (chart migration-job / goose up).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: strava-mcp-sqlite-to-postgres
+  namespace: strava-mcp # EDIT: target namespace
+  labels:
+    app.kubernetes.io/name: strava-mcp
+    app.kubernetes.io/component: sqlite-import
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: strava-mcp
+        app.kubernetes.io/component: sqlite-import
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sqlite-to-postgres
+          image: ghcr.io/joshdurbin/strava-mcp:latest # EDIT: pin the tag under import
+          imagePullPolicy: IfNotPresent
+          args:
+            - migrate
+            - sqlite-to-postgres
+            - --sqlite-path=/data/strava_activities.db # EDIT if the file lives elsewhere in the PVC
+          env:
+            - name: STRAVA_MCP_DATABASE_DRIVER
+              value: postgres
+            - name: STRAVA_MCP_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: strava-mcp-db # EDIT: Secret holding DATABASE_URL (chart-managed or pre-created)
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: sqlite-data
+              mountPath: /data
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: sqlite-data
+          persistentVolumeClaim:
+            claimName: strava-mcp-sqlite-data # EDIT: PVC containing the SQLite snapshot

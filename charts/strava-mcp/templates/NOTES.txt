@@ -3,8 +3,18 @@ strava-mcp has been installed.
 Server service:
   {{ include "strava-mcp.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local
 
-The chart expects:
-  - A Postgres URL in secret {{ default (printf "%s-db" (include "strava-mcp.fullname" .)) .Values.postgres.existingSecret }} key {{ .Values.postgres.databaseUrlKey }}
-  - Strava auth keys in secret {{ default (printf "%s-auth" (include "strava-mcp.fullname" .)) .Values.auth.existingSecret }}
+Secrets (PLAN.md §3.2/§3.3):
+  - Postgres URL: secret {{ default (printf "%s-db" (include "strava-mcp.fullname" .)) .Values.postgres.existingSecret }}
+    key {{ .Values.postgres.databaseUrlKey }}. Rendered by the chart when
+    postgres.databaseUrl is set; otherwise pre-create the Secret and set
+    postgres.existingSecret.
+  - Strava credentials + rotating token set: PRE-CREATED Secret
+    {{ default (printf "%s-auth" (include "strava-mcp.fullname" .)) .Values.auth.existingSecret }}
+    (excluded from GitOps on purpose; the worker rotates tokens against it).
+    Required keys: STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET, STRAVA_ACCESS_TOKEN,
+    STRAVA_REFRESH_TOKEN, STRAVA_TOKEN_EXPIRES_AT.
+
+The sqlite-to-postgres importer is not part of this chart; run the standalone
+manifest at deploy/sqlite-import-job.yaml when migrating data.
 
 Metrics are exposed on service port "metrics".

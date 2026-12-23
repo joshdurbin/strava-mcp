@@ -28,18 +28,19 @@ securityContext:
   readOnlyRootFilesystem: true
 
 postgres:
+  # DATABASE_URL is static and non-rotating, so it may stay chart-managed
+  # (PLAN.md §3.3 explicit decision). To keep it out of GitOps entirely,
+  # set existingSecret to a pre-created Secret containing databaseUrlKey.
   existingSecret: ""
   databaseUrlKey: DATABASE_URL
   databaseUrl: ""
 
 auth:
+  # Strava credentials + rotating token set live in a PRE-CREATED Secret that
+  # is deliberately excluded from GitOps/Helm (PLAN.md §3.2/§3.3). The chart
+  # only references it; it never renders it. The worker rotates tokens via
+  # JSON Patch against this Secret. Default name: <fullname>-auth.
   existingSecret: ""
-  create: false
-  clientId: ""
-  clientSecret: ""
-  accessToken: ""
-  refreshToken: ""
-  tokenExpiresAt: ""
 
 server:
   port: 8080
@@ -62,10 +63,9 @@ syncCronJob:
 migrations:
   enabled: true
 
-sqliteMigration:
-  enabled: false
-  existingClaim: ""
-  sqlitePath: /data/strava_activities.db
+# The sqlite-to-postgres importer is intentionally NOT part of this chart
+# (PLAN.md §5.2): it is a one-shot, manually-run Job. See
+# deploy/sqlite-import-job.yaml for the standalone manifest.
 
 service:
   type: ClusterIP

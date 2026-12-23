@@ -138,7 +138,10 @@ strava-mcp sync       # token refresh, activity sync, zone sync
 strava-mcp migrate up # one-time schema migration job
 ```
 
-Create the required secrets:
+Create the required secrets. The auth Secret is **pre-created and deliberately
+excluded from GitOps/Helm** (PLAN.md §3.2/§3.3): the chart only references it
+and the worker rotates tokens against it. The database Secret is either
+pre-created here or rendered by the chart from `postgres.databaseUrl`:
 
 ```bash
 kubectl create secret generic strava-mcp-db \
@@ -164,7 +167,11 @@ The chart creates:
 - a sync Deployment with one replica
 - a pre-install/pre-upgrade migration Job
 - a Service exposing `http` and `metrics` ports
-- optional Ingress, ServiceMonitor, sync CronJob, and SQLite import Job
+- optional Ingress, ServiceMonitor, and sync CronJob
+
+The chart never renders Strava credentials or tokens from values; point it at
+the pre-created auth Secret with `auth.existingSecret` (default name
+`strava-mcp-auth`).
 
 To use the sync worker as a CronJob instead of a long-running Deployment:
 
@@ -183,14 +190,18 @@ For a one-time local import:
   --postgres-url "$STRAVA_MCP_DATABASE_URL"
 ```
 
-For Kubernetes, mount the SQLite database through a PVC and enable the import job:
+For Kubernetes, the importer is a standalone, manually-run Job manifest (it is
+intentionally **not** part of the chart — PLAN.md §5.2). Edit the placeholders
+(image tag, namespace, Secret name, PVC claim) in `deploy/sqlite-import-job.yaml`,
+then:
 
 ```bash
-helm upgrade --install strava-mcp charts/strava-mcp \
-  --set sqliteMigration.enabled=true \
-  --set sqliteMigration.existingClaim=strava-sqlite \
-  --set sqliteMigration.sqlitePath=/data/strava_activities.db
+kubectl apply -f deploy/sqlite-import-job.yaml
+kubectl logs -f job/strava-mcp-sqlite-to-postgres -n strava-mcp
+kubectl delete job strava-mcp-sqlite-to-postgres -n strava-mcp  # when done
 ```
+
+The target Postgres must already have the schema applied (chart migration Job).
 
 ## Metrics
 
