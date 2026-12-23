@@ -1,23 +1,86 @@
 -- +goose Up
-CREATE OR REPLACE FUNCTION strftime(format text, value timestamp with time zone)
-RETURNS text
+-- SQLite strftime() compatibility shim.
+--
+-- Only the two formats used by the metric queries in sql/queries.sql are
+-- supported; anything else raises an error instead of silently mis-bucketing:
+--
+--   '%Y-%m'   calendar year-month in UTC, e.g. '2024-01'
+--   '%Y-W%W'  SQLite %W week bucket in UTC, e.g. '2024-W03'
+--
+-- SQLite %W is NOT ISO-8601 week numbering (to_char 'IYYY-"W"IW' disagrees
+-- with it at year boundaries and must not be used here):
+--   * Weeks start on Monday.
+--   * Week 01 begins on the first Monday of the year; days before that
+--     Monday (including Jan 1 whenever it is not a Monday) are week 00.
+--   * The week number is zero-padded and ranges 00..53.
+--   * The year in the label is the calendar year of the timestamp, so
+--     2024-12-30 labels as '2024-W53' and 2025-01-01 as '2025-W00'
+--     (ISO-8601 would say '2025-W01' for both).
+--
+-- Derivation (verified against SQLite 3.x for every day 1970-01-01 through
+-- 2100-12-31; see internal/store/weekshim_test.go):
+--   offset = days from Jan 1 to the first Monday of the year
+--          = mod(8 - isodow(Jan 1), 7)          -- isodow: Mon=1 .. Sun=7
+--   %W     = floor((day_of_year - offset + 6) / 7)
+--
+-- (mod(8 - isodow, 7) rather than mod(1 - isodow, 7): PostgreSQL's mod()
+-- takes the sign of the dividend, so only the former is non-negative for
+-- isodow in 1..7.)
+--
+-- Timestamps are normalized to UTC first so bucketing never depends on the
+-- session TimeZone (SQLite stores and compares UTC text).
+--
+-- Note: StatementBegin/StatementEnd markers keep goose from splitting the
+-- function bodies at semicolons inside the $$ dollar-quoted strings.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION strftime_week(value timestamp with time zone)
+RETURNS integer
 LANGUAGE sql
 IMMUTABLE
+PARALLEL SAFE
 AS $$
-    SELECT CASE format
-        WHEN '%Y-%m' THEN to_char(value, 'YYYY-MM')
-        WHEN '%Y-W%W' THEN to_char(value, 'IYYY-"W"IW')
-        ELSE to_char(value, format)
-    END
+    SELECT floor((
+               extract(doy FROM (value AT TIME ZONE 'UTC'))
+             - mod(8 - extract(isodow FROM date_trunc('year', value AT TIME ZONE 'UTC')), 7)
+             + 6
+           ) / 7.0)::integer
 $$;
+-- +goose StatementEnd
 
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION strftime(format text, value timestamp with time zone)
+RETURNS text
+LANGUAGE plpgsql
+IMMUTABLE
+PARALLEL SAFE
+AS $$
+BEGIN
+    CASE format
+        WHEN '%Y-%m' THEN
+            RETURN to_char(value AT TIME ZONE 'UTC', 'YYYY-MM');
+        WHEN '%Y-W%W' THEN
+            RETURN to_char(value AT TIME ZONE 'UTC', 'YYYY')
+                || '-W'
+                || lpad(strftime_week(value)::text, 2, '0');
+        ELSE
+            RAISE EXCEPTION 'strftime(): unsupported format % (supported: %%Y-%%m, %%Y-%%W%%W)', format;
+    END CASE;
+END
+$$;
+-- +goose StatementEnd
+
+-- Naive timestamps are interpreted as UTC, matching SQLite's text-storage
+-- semantics (no session-TimeZone dependence).
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION strftime(format text, value timestamp without time zone)
 RETURNS text
 LANGUAGE sql
 IMMUTABLE
+PARALLEL SAFE
 AS $$
     SELECT strftime(format, value AT TIME ZONE 'UTC')
 $$;
+-- +goose StatementEnd
 
 CREATE TABLE IF NOT EXISTS activities (
     id BIGINT PRIMARY KEY,
@@ -87,3 +150,4 @@ DROP TABLE IF EXISTS auth_config;
 DROP TABLE IF EXISTS activities;
 DROP FUNCTION IF EXISTS strftime(text, timestamp without time zone);
 DROP FUNCTION IF EXISTS strftime(text, timestamp with time zone);
+DROP FUNCTION IF EXISTS strftime_week(timestamp with time zone);

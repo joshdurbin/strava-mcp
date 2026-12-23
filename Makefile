@@ -1,4 +1,4 @@
-.PHONY: build test test-cover clean deps generate vet lint docker-build helm-lint helm-template
+.PHONY: build test test-cover test-postgres clean deps generate vet lint docker-build helm-lint helm-template
 
 build:
 	go build -o strava-mcp .
@@ -9,6 +9,15 @@ test:
 test-cover:
 	go test -timeout 30s -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out
+
+# Postgres-gated verification (week-shim sentinel tests, PLAN.md §2.1/§2.3).
+# Requires a reachable Postgres; e.g.:
+#   docker run -d --name strava-mcp-pgtest -e POSTGRES_PASSWORD=pgtest \
+#     -e POSTGRES_DB=strava_mcp_test -p 55432:5432 postgres:16-alpine
+#   make test-postgres
+test-postgres:
+	STRAVA_MCP_TEST_DATABASE_URL=$${STRAVA_MCP_TEST_DATABASE_URL:-postgres://postgres:pgtest@localhost:55432/strava_mcp_test?sslmode=disable} \
+		go test -timeout 120s -run TestWeekShim ./internal/store/ -v
 
 clean:
 	rm -f strava-mcp coverage.out
