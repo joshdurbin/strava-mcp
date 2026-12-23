@@ -5,10 +5,10 @@ INSERT INTO activities (
     average_speed, max_speed, average_cadence, average_heartrate,
     max_heartrate, calories, created_at, updated_at
 ) VALUES (
-    ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?,
-    ?, ?, ?, ?,
-    ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+    $1, $2, $3, $4, $5, $6,
+    $7, $8, $9, $10, $11,
+    $12, $13, $14, $15,
+    $16, $17, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 )
 ON CONFLICT(id) DO UPDATE SET
     name = excluded.name,
@@ -30,24 +30,24 @@ ON CONFLICT(id) DO UPDATE SET
     updated_at = CURRENT_TIMESTAMP;
 
 -- name: GetActivity :one
-SELECT * FROM activities WHERE id = ?;
+SELECT * FROM activities WHERE id = $1;
 
 -- name: GetAllActivities :many
 SELECT * FROM activities ORDER BY start_date DESC;
 
 -- name: GetActivitiesByType :many
-SELECT * FROM activities WHERE type = ? ORDER BY start_date DESC;
+SELECT * FROM activities WHERE type = $1 ORDER BY start_date DESC;
 
 -- name: GetActivitiesByDateRange :many
 SELECT * FROM activities
-WHERE start_date >= ? AND start_date <= ?
+WHERE start_date >= $1 AND start_date <= $2
 ORDER BY start_date DESC;
 
 -- name: CountActivities :one
 SELECT COUNT(*) FROM activities;
 
 -- name: CountActivitiesByType :one
-SELECT COUNT(*) FROM activities WHERE type = ?;
+SELECT COUNT(*) FROM activities WHERE type = $1;
 
 -- name: GetLatestActivityDate :one
 SELECT MAX(start_date) as latest_date FROM activities;
@@ -59,7 +59,7 @@ SELECT MIN(start_date) as oldest_date FROM activities;
 SELECT id FROM activities;
 
 -- name: GetRecentActivities :many
-SELECT * FROM activities ORDER BY start_date DESC LIMIT ?;
+SELECT * FROM activities ORDER BY start_date DESC LIMIT $1;
 
 -- name: GetOldestActivity :one
 SELECT * FROM activities ORDER BY start_date ASC LIMIT 1;
@@ -71,10 +71,10 @@ SELECT * FROM activities ORDER BY start_date DESC LIMIT 1;
 SELECT type, COUNT(*) as count FROM activities WHERE type IS NOT NULL GROUP BY type ORDER BY count DESC;
 
 -- name: CountActivitiesByTypeInRange :one
-SELECT COUNT(*) FROM activities WHERE type = ? AND start_date >= ? AND start_date <= ?;
+SELECT COUNT(*) FROM activities WHERE type = $1 AND start_date >= $2 AND start_date <= $3;
 
 -- name: GetActivitiesByTypeAndDateRange :many
-SELECT * FROM activities WHERE type = ? AND start_date >= ? AND start_date <= ? ORDER BY start_date DESC;
+SELECT * FROM activities WHERE type = $1 AND start_date >= $2 AND start_date <= $3 ORDER BY start_date DESC;
 
 -- name: GetActivityCountsByMonth :many
 SELECT 
@@ -82,7 +82,7 @@ SELECT
     type,
     COUNT(*) as count
 FROM activities 
-WHERE start_date >= ? AND start_date <= ?
+WHERE start_date >= $1 AND start_date <= $2
 GROUP BY strftime('%Y-%m', start_date), type
 ORDER BY month DESC, count DESC;
 
@@ -92,7 +92,7 @@ SELECT
     type,
     COUNT(*) as count
 FROM activities 
-WHERE start_date >= ? AND start_date <= ?
+WHERE start_date >= $1 AND start_date <= $2
 GROUP BY strftime('%Y-W%W', start_date), type
 ORDER BY week DESC, count DESC;
 
@@ -116,7 +116,7 @@ SELECT
     COALESCE(MAX(calories), 0) as max_calories,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND calories IS NOT NULL AND calories > 0;
+WHERE type = $1 AND calories IS NOT NULL AND calories > 0;
 
 -- name: GetCaloriesSummaryInRange :one
 SELECT 
@@ -126,7 +126,7 @@ SELECT
     COALESCE(MAX(calories), 0) as max_calories,
     COUNT(*) as activity_count
 FROM activities 
-WHERE start_date >= ? AND start_date <= ? AND calories IS NOT NULL AND calories > 0;
+WHERE start_date >= $1 AND start_date <= $2 AND calories IS NOT NULL AND calories > 0;
 
 -- name: GetCaloriesSummaryByTypeInRange :one
 SELECT 
@@ -136,7 +136,7 @@ SELECT
     COALESCE(MAX(calories), 0) as max_calories,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND start_date >= ? AND start_date <= ? AND calories IS NOT NULL AND calories > 0;
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3 AND calories IS NOT NULL AND calories > 0;
 
 -- name: GetHeartrateSummary :one
 SELECT 
@@ -156,7 +156,7 @@ SELECT
     COALESCE(MAX(max_heartrate), 0) as overall_max_heartrate,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND average_heartrate IS NOT NULL AND average_heartrate > 0;
+WHERE type = $1 AND average_heartrate IS NOT NULL AND average_heartrate > 0;
 
 -- name: GetHeartrateSummaryInRange :one
 SELECT 
@@ -166,7 +166,7 @@ SELECT
     COALESCE(MAX(max_heartrate), 0) as overall_max_heartrate,
     COUNT(*) as activity_count
 FROM activities 
-WHERE start_date >= ? AND start_date <= ? AND average_heartrate IS NOT NULL AND average_heartrate > 0;
+WHERE start_date >= $1 AND start_date <= $2 AND average_heartrate IS NOT NULL AND average_heartrate > 0;
 
 -- name: GetHeartrateSummaryByTypeInRange :one
 SELECT 
@@ -176,7 +176,7 @@ SELECT
     COALESCE(MAX(max_heartrate), 0) as overall_max_heartrate,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND start_date >= ? AND start_date <= ? AND average_heartrate IS NOT NULL AND average_heartrate > 0;
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3 AND average_heartrate IS NOT NULL AND average_heartrate > 0;
 
 -- name: GetSpeedSummary :one
 SELECT 
@@ -196,7 +196,7 @@ SELECT
     COALESCE(MAX(max_speed), 0) as overall_max_speed,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND average_speed IS NOT NULL AND average_speed > 0;
+WHERE type = $1 AND average_speed IS NOT NULL AND average_speed > 0;
 
 -- name: GetSpeedSummaryInRange :one
 SELECT 
@@ -206,7 +206,7 @@ SELECT
     COALESCE(MAX(max_speed), 0) as overall_max_speed,
     COUNT(*) as activity_count
 FROM activities 
-WHERE start_date >= ? AND start_date <= ? AND average_speed IS NOT NULL AND average_speed > 0;
+WHERE start_date >= $1 AND start_date <= $2 AND average_speed IS NOT NULL AND average_speed > 0;
 
 -- name: GetSpeedSummaryByTypeInRange :one
 SELECT 
@@ -216,7 +216,7 @@ SELECT
     COALESCE(MAX(max_speed), 0) as overall_max_speed,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND start_date >= ? AND start_date <= ? AND average_speed IS NOT NULL AND average_speed > 0;
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3 AND average_speed IS NOT NULL AND average_speed > 0;
 
 -- name: GetCadenceSummary :one
 SELECT 
@@ -234,7 +234,7 @@ SELECT
     COALESCE(MAX(average_cadence), 0) as max_cadence,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND average_cadence IS NOT NULL AND average_cadence > 0;
+WHERE type = $1 AND average_cadence IS NOT NULL AND average_cadence > 0;
 
 -- name: GetCadenceSummaryInRange :one
 SELECT 
@@ -243,7 +243,7 @@ SELECT
     COALESCE(MAX(average_cadence), 0) as max_cadence,
     COUNT(*) as activity_count
 FROM activities 
-WHERE start_date >= ? AND start_date <= ? AND average_cadence IS NOT NULL AND average_cadence > 0;
+WHERE start_date >= $1 AND start_date <= $2 AND average_cadence IS NOT NULL AND average_cadence > 0;
 
 -- name: GetCadenceSummaryByTypeInRange :one
 SELECT 
@@ -252,7 +252,7 @@ SELECT
     COALESCE(MAX(average_cadence), 0) as max_cadence,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND start_date >= ? AND start_date <= ? AND average_cadence IS NOT NULL AND average_cadence > 0;
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3 AND average_cadence IS NOT NULL AND average_cadence > 0;
 
 -- name: GetDistanceSummary :one
 SELECT 
@@ -272,7 +272,7 @@ SELECT
     COALESCE(MAX(distance), 0) as max_distance,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND distance IS NOT NULL AND distance > 0;
+WHERE type = $1 AND distance IS NOT NULL AND distance > 0;
 
 -- name: GetDistanceSummaryInRange :one
 SELECT 
@@ -282,7 +282,7 @@ SELECT
     COALESCE(MAX(distance), 0) as max_distance,
     COUNT(*) as activity_count
 FROM activities 
-WHERE start_date >= ? AND start_date <= ? AND distance IS NOT NULL AND distance > 0;
+WHERE start_date >= $1 AND start_date <= $2 AND distance IS NOT NULL AND distance > 0;
 
 -- name: GetDistanceSummaryByTypeInRange :one
 SELECT 
@@ -292,7 +292,7 @@ SELECT
     COALESCE(MAX(distance), 0) as max_distance,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND start_date >= ? AND start_date <= ? AND distance IS NOT NULL AND distance > 0;
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3 AND distance IS NOT NULL AND distance > 0;
 
 -- name: GetElevationSummary :one
 SELECT 
@@ -312,7 +312,7 @@ SELECT
     COALESCE(MAX(total_elevation_gain), 0) as max_elevation,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND total_elevation_gain IS NOT NULL AND total_elevation_gain > 0;
+WHERE type = $1 AND total_elevation_gain IS NOT NULL AND total_elevation_gain > 0;
 
 -- name: GetElevationSummaryInRange :one
 SELECT 
@@ -322,7 +322,7 @@ SELECT
     COALESCE(MAX(total_elevation_gain), 0) as max_elevation,
     COUNT(*) as activity_count
 FROM activities 
-WHERE start_date >= ? AND start_date <= ? AND total_elevation_gain IS NOT NULL AND total_elevation_gain > 0;
+WHERE start_date >= $1 AND start_date <= $2 AND total_elevation_gain IS NOT NULL AND total_elevation_gain > 0;
 
 -- name: GetElevationSummaryByTypeInRange :one
 SELECT 
@@ -332,7 +332,7 @@ SELECT
     COALESCE(MAX(total_elevation_gain), 0) as max_elevation,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND start_date >= ? AND start_date <= ? AND total_elevation_gain IS NOT NULL AND total_elevation_gain > 0;
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3 AND total_elevation_gain IS NOT NULL AND total_elevation_gain > 0;
 
 -- name: GetDurationSummary :one
 SELECT 
@@ -352,7 +352,7 @@ SELECT
     COALESCE(MAX(moving_time), 0) as max_moving_time,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND moving_time IS NOT NULL AND moving_time > 0;
+WHERE type = $1 AND moving_time IS NOT NULL AND moving_time > 0;
 
 -- name: GetDurationSummaryInRange :one
 SELECT 
@@ -362,7 +362,7 @@ SELECT
     COALESCE(MAX(moving_time), 0) as max_moving_time,
     COUNT(*) as activity_count
 FROM activities 
-WHERE start_date >= ? AND start_date <= ? AND moving_time IS NOT NULL AND moving_time > 0;
+WHERE start_date >= $1 AND start_date <= $2 AND moving_time IS NOT NULL AND moving_time > 0;
 
 -- name: GetDurationSummaryByTypeInRange :one
 SELECT 
@@ -372,13 +372,13 @@ SELECT
     COALESCE(MAX(moving_time), 0) as max_moving_time,
     COUNT(*) as activity_count
 FROM activities 
-WHERE type = ? AND start_date >= ? AND start_date <= ? AND moving_time IS NOT NULL AND moving_time > 0;
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3 AND moving_time IS NOT NULL AND moving_time > 0;
 
 -- Auth config queries
 
 -- name: SaveAuthConfig :exec
 INSERT INTO auth_config (id, client_id, client_secret, access_token, refresh_token, expires_at, updated_at)
-VALUES (1, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+VALUES (1, $1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
 ON CONFLICT(id) DO UPDATE SET
     client_id = excluded.client_id,
     client_secret = excluded.client_secret,
@@ -392,9 +392,9 @@ SELECT * FROM auth_config WHERE id = 1;
 
 -- name: UpdateTokens :exec
 UPDATE auth_config SET
-    access_token = ?,
-    refresh_token = ?,
-    expires_at = ?,
+    access_token = $1,
+    refresh_token = $2,
+    expires_at = $3,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 1;
 
@@ -405,40 +405,40 @@ DELETE FROM auth_config WHERE id = 1;
 
 -- name: CreateActivityZone :one
 INSERT INTO activity_zones (activity_id, zone_type, sensor_based)
-VALUES (?, ?, ?)
+VALUES ($1, $2, $3)
 ON CONFLICT(activity_id, zone_type) DO UPDATE SET
     sensor_based = excluded.sensor_based
 RETURNING id;
 
 -- name: CreateZoneBucket :exec
 INSERT INTO zone_buckets (activity_zone_id, zone_number, min_value, max_value, time_seconds)
-VALUES (?, ?, ?, ?, ?);
+VALUES ($1, $2, $3, $4, $5);
 
 -- name: DeleteZoneBucketsForActivityZone :exec
-DELETE FROM zone_buckets WHERE activity_zone_id = ?;
+DELETE FROM zone_buckets WHERE activity_zone_id = $1;
 
 -- name: GetActivityZoneByActivityAndType :one
-SELECT * FROM activity_zones WHERE activity_id = ? AND zone_type = ?;
+SELECT * FROM activity_zones WHERE activity_id = $1 AND zone_type = $2;
 
 -- name: GetActivityZones :many
-SELECT * FROM activity_zones WHERE activity_id = ?;
+SELECT * FROM activity_zones WHERE activity_id = $1;
 
 -- name: GetZoneBuckets :many
-SELECT * FROM zone_buckets WHERE activity_zone_id = ? ORDER BY zone_number;
+SELECT * FROM zone_buckets WHERE activity_zone_id = $1 ORDER BY zone_number;
 
 -- name: GetActivitiesWithZones :many
 SELECT DISTINCT a.id, a.name, a.type, a.sport_type, a.start_date
 FROM activities a
 JOIN activity_zones az ON a.id = az.activity_id
 ORDER BY a.start_date DESC
-LIMIT ?;
+LIMIT $1;
 
 -- name: GetActivitiesWithoutZones :many
 SELECT a.id FROM activities a
 LEFT JOIN activity_zones az ON a.id = az.activity_id
 WHERE az.id IS NULL
 ORDER BY a.start_date DESC
-LIMIT ?;
+LIMIT $1;
 
 -- name: CountActivitiesWithZones :one
 SELECT COUNT(DISTINCT activity_id) FROM activity_zones;
@@ -469,7 +469,7 @@ SELECT
 FROM zone_buckets zb
 JOIN activity_zones az ON zb.activity_zone_id = az.id
 JOIN activities a ON az.activity_id = a.id
-WHERE az.zone_type = 'heartrate' AND a.type = ?
+WHERE az.zone_type = 'heartrate' AND a.type = $1
 GROUP BY zb.zone_number
 ORDER BY zb.zone_number;
 
@@ -483,7 +483,7 @@ FROM zone_buckets zb
 JOIN activity_zones az ON zb.activity_zone_id = az.id
 JOIN activities a ON az.activity_id = a.id
 WHERE az.zone_type = 'heartrate' 
-  AND a.start_date >= ? AND a.start_date <= ?
+  AND a.start_date >= $1 AND a.start_date <= $2
 GROUP BY zb.zone_number
 ORDER BY zb.zone_number;
 
@@ -496,8 +496,8 @@ SELECT
 FROM zone_buckets zb
 JOIN activity_zones az ON zb.activity_zone_id = az.id
 JOIN activities a ON az.activity_id = a.id
-WHERE az.zone_type = 'heartrate' AND a.type = ?
-  AND a.start_date >= ? AND a.start_date <= ?
+WHERE az.zone_type = 'heartrate' AND a.type = $1
+  AND a.start_date >= $2 AND a.start_date <= $3
 GROUP BY zb.zone_number
 ORDER BY zb.zone_number;
 
@@ -522,7 +522,7 @@ SELECT
 FROM zone_buckets zb
 JOIN activity_zones az ON zb.activity_zone_id = az.id
 JOIN activities a ON az.activity_id = a.id
-WHERE az.zone_type = 'power' AND a.type = ?
+WHERE az.zone_type = 'power' AND a.type = $1
 GROUP BY zb.zone_number
 ORDER BY zb.zone_number;
 
@@ -536,7 +536,7 @@ FROM zone_buckets zb
 JOIN activity_zones az ON zb.activity_zone_id = az.id
 JOIN activities a ON az.activity_id = a.id
 WHERE az.zone_type = 'power'
-  AND a.start_date >= ? AND a.start_date <= ?
+  AND a.start_date >= $1 AND a.start_date <= $2
 GROUP BY zb.zone_number
 ORDER BY zb.zone_number;
 
@@ -563,7 +563,7 @@ SELECT
     COALESCE(SUM(calories), 0) as total_calories,
     COALESCE(SUM(total_elevation_gain), 0) as total_elevation
 FROM activities
-WHERE type = ?;
+WHERE type = $1;
 
 -- name: GetTrainingSummaryInRange :one
 SELECT
@@ -575,7 +575,7 @@ SELECT
     COALESCE(SUM(calories), 0) as total_calories,
     COALESCE(SUM(total_elevation_gain), 0) as total_elevation
 FROM activities
-WHERE start_date >= ? AND start_date <= ?;
+WHERE start_date >= $1 AND start_date <= $2;
 
 -- name: GetTrainingSummaryByTypeInRange :one
 SELECT
@@ -587,7 +587,7 @@ SELECT
     COALESCE(SUM(calories), 0) as total_calories,
     COALESCE(SUM(total_elevation_gain), 0) as total_elevation
 FROM activities
-WHERE type = ? AND start_date >= ? AND start_date <= ?;
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3;
 
 -- Period comparison queries with detailed metrics
 
@@ -598,7 +598,7 @@ SELECT
     COALESCE(SUM(moving_time), 0) as total_moving_time,
     COALESCE(AVG(average_speed), 0) as avg_speed
 FROM activities
-WHERE start_date >= ? AND start_date <= ?;
+WHERE start_date >= $1 AND start_date <= $2;
 
 -- name: GetPeriodStatsByType :one
 SELECT
@@ -607,16 +607,16 @@ SELECT
     COALESCE(SUM(moving_time), 0) as total_moving_time,
     COALESCE(AVG(average_speed), 0) as avg_speed
 FROM activities
-WHERE type = ? AND start_date >= ? AND start_date <= ?;
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3;
 
 -- Consolidated counting queries
 
 -- name: CountActivitiesInRange :one
-SELECT COUNT(*) FROM activities WHERE start_date >= ? AND start_date <= ?;
+SELECT COUNT(*) FROM activities WHERE start_date >= $1 AND start_date <= $2;
 
 -- name: GetActivityTypeSummaryInRange :many
 SELECT type, COUNT(*) as count FROM activities
-WHERE start_date >= ? AND start_date <= ? AND type IS NOT NULL
+WHERE start_date >= $1 AND start_date <= $2 AND type IS NOT NULL
 GROUP BY type ORDER BY count DESC;
 
 -- Personal records queries
@@ -629,7 +629,7 @@ LIMIT 1;
 
 -- name: GetFastestActivityByType :one
 SELECT * FROM activities
-WHERE type = ? AND average_speed IS NOT NULL AND average_speed > 0
+WHERE type = $1 AND average_speed IS NOT NULL AND average_speed > 0
 ORDER BY average_speed DESC
 LIMIT 1;
 
@@ -641,7 +641,7 @@ LIMIT 1;
 
 -- name: GetLongestDistanceActivityByType :one
 SELECT * FROM activities
-WHERE type = ? AND distance IS NOT NULL AND distance > 0
+WHERE type = $1 AND distance IS NOT NULL AND distance > 0
 ORDER BY distance DESC
 LIMIT 1;
 
@@ -653,7 +653,7 @@ LIMIT 1;
 
 -- name: GetLongestDurationActivityByType :one
 SELECT * FROM activities
-WHERE type = ? AND moving_time IS NOT NULL AND moving_time > 0
+WHERE type = $1 AND moving_time IS NOT NULL AND moving_time > 0
 ORDER BY moving_time DESC
 LIMIT 1;
 
@@ -665,7 +665,7 @@ LIMIT 1;
 
 -- name: GetHighestElevationActivityByType :one
 SELECT * FROM activities
-WHERE type = ? AND total_elevation_gain IS NOT NULL AND total_elevation_gain > 0
+WHERE type = $1 AND total_elevation_gain IS NOT NULL AND total_elevation_gain > 0
 ORDER BY total_elevation_gain DESC
 LIMIT 1;
 
@@ -677,7 +677,7 @@ LIMIT 1;
 
 -- name: GetMostCaloriesActivityByType :one
 SELECT * FROM activities
-WHERE type = ? AND calories IS NOT NULL AND calories > 0
+WHERE type = $1 AND calories IS NOT NULL AND calories > 0
 ORDER BY calories DESC
 LIMIT 1;
 
@@ -692,7 +692,7 @@ SELECT
     COALESCE(SUM(calories), 0) as total_calories,
     COALESCE(SUM(total_elevation_gain), 0) as total_elevation
 FROM activities
-WHERE start_date >= ? AND start_date <= ?
+WHERE start_date >= $1 AND start_date <= $2
 GROUP BY strftime('%Y-W%W', start_date)
 ORDER BY week DESC;
 
@@ -705,7 +705,7 @@ SELECT
     COALESCE(SUM(calories), 0) as total_calories,
     COALESCE(SUM(total_elevation_gain), 0) as total_elevation
 FROM activities
-WHERE type = ? AND start_date >= ? AND start_date <= ?
+WHERE type = $1 AND start_date >= $2 AND start_date <= $3
 GROUP BY strftime('%Y-W%W', start_date)
 ORDER BY week DESC;
 
@@ -713,44 +713,44 @@ ORDER BY week DESC;
 
 -- name: SearchActivities :many
 SELECT * FROM activities
-WHERE (? IS NULL OR type = ?)
-  AND (? IS NULL OR start_date >= ?)
-  AND (? IS NULL OR start_date <= ?)
+WHERE ($1 IS NULL OR type = $1)
+  AND ($2 IS NULL OR start_date >= $2)
+  AND ($3 IS NULL OR start_date <= $3)
 ORDER BY start_date DESC
-LIMIT ?;
+LIMIT $4;
 
 -- name: SearchActivitiesByDistance :many
 SELECT * FROM activities
-WHERE (? IS NULL OR type = ?)
-  AND (? IS NULL OR start_date >= ?)
-  AND (? IS NULL OR start_date <= ?)
+WHERE ($1 IS NULL OR type = $1)
+  AND ($2 IS NULL OR start_date >= $2)
+  AND ($3 IS NULL OR start_date <= $3)
   AND distance IS NOT NULL
 ORDER BY distance DESC
-LIMIT ?;
+LIMIT $4;
 
 -- name: SearchActivitiesByDuration :many
 SELECT * FROM activities
-WHERE (? IS NULL OR type = ?)
-  AND (? IS NULL OR start_date >= ?)
-  AND (? IS NULL OR start_date <= ?)
+WHERE ($1 IS NULL OR type = $1)
+  AND ($2 IS NULL OR start_date >= $2)
+  AND ($3 IS NULL OR start_date <= $3)
   AND moving_time IS NOT NULL
 ORDER BY moving_time DESC
-LIMIT ?;
+LIMIT $4;
 
 -- name: SearchActivitiesBySpeed :many
 SELECT * FROM activities
-WHERE (? IS NULL OR type = ?)
-  AND (? IS NULL OR start_date >= ?)
-  AND (? IS NULL OR start_date <= ?)
+WHERE ($1 IS NULL OR type = $1)
+  AND ($2 IS NULL OR start_date >= $2)
+  AND ($3 IS NULL OR start_date <= $3)
   AND average_speed IS NOT NULL
 ORDER BY average_speed DESC
-LIMIT ?;
+LIMIT $4;
 
 -- name: SearchActivitiesByElevation :many
 SELECT * FROM activities
-WHERE (? IS NULL OR type = ?)
-  AND (? IS NULL OR start_date >= ?)
-  AND (? IS NULL OR start_date <= ?)
+WHERE ($1 IS NULL OR type = $1)
+  AND ($2 IS NULL OR start_date >= $2)
+  AND ($3 IS NULL OR start_date <= $3)
   AND total_elevation_gain IS NOT NULL
 ORDER BY total_elevation_gain DESC
-LIMIT ?;
+LIMIT $4;

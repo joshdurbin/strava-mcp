@@ -41,7 +41,7 @@ type Querier interface {
 	// Zone queries
 	GetActivityZones(ctx context.Context, activityID int64) ([]db.ActivityZone, error)
 	GetZoneBuckets(ctx context.Context, activityZoneID int64) ([]db.ZoneBucket, error)
-	GetActivitiesWithZones(ctx context.Context, limit int64) ([]db.GetActivitiesWithZonesRow, error)
+	GetActivitiesWithZones(ctx context.Context, limit int32) ([]db.GetActivitiesWithZonesRow, error)
 	CountActivitiesWithZones(ctx context.Context) (int64, error)
 	CountActivitiesWithoutZones(ctx context.Context) (int64, error)
 	GetHeartRateZoneSummary(ctx context.Context) ([]db.GetHeartRateZoneSummaryRow, error)
@@ -543,53 +543,38 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 	switch sortBy {
 	case "distance":
 		activities, err = s.queries.SearchActivitiesByDistance(ctx, db.SearchActivitiesByDistanceParams{
-			Column1:   sql.NullString{String: input.Type, Valid: hasType},
-			Type:      sql.NullString{String: input.Type, Valid: hasType},
-			Column3:   startTime,
-			StartDate: startTime,
-			Column5:   endTime,
-			StartDate_2: endTime,
-			Limit:     int64(limit),
+			Column1: sql.NullString{String: input.Type, Valid: hasType},
+			Column2: startTime,
+			Column3: endTime,
+			Limit:   int32(limit),
 		})
 	case "duration":
 		activities, err = s.queries.SearchActivitiesByDuration(ctx, db.SearchActivitiesByDurationParams{
-			Column1:   sql.NullString{String: input.Type, Valid: hasType},
-			Type:      sql.NullString{String: input.Type, Valid: hasType},
-			Column3:   startTime,
-			StartDate: startTime,
-			Column5:   endTime,
-			StartDate_2: endTime,
-			Limit:     int64(limit),
+			Column1: sql.NullString{String: input.Type, Valid: hasType},
+			Column2: startTime,
+			Column3: endTime,
+			Limit:   int32(limit),
 		})
 	case "pace", "speed":
 		activities, err = s.queries.SearchActivitiesBySpeed(ctx, db.SearchActivitiesBySpeedParams{
-			Column1:   sql.NullString{String: input.Type, Valid: hasType},
-			Type:      sql.NullString{String: input.Type, Valid: hasType},
-			Column3:   startTime,
-			StartDate: startTime,
-			Column5:   endTime,
-			StartDate_2: endTime,
-			Limit:     int64(limit),
+			Column1: sql.NullString{String: input.Type, Valid: hasType},
+			Column2: startTime,
+			Column3: endTime,
+			Limit:   int32(limit),
 		})
 	case "elevation":
 		activities, err = s.queries.SearchActivitiesByElevation(ctx, db.SearchActivitiesByElevationParams{
-			Column1:   sql.NullString{String: input.Type, Valid: hasType},
-			Type:      sql.NullString{String: input.Type, Valid: hasType},
-			Column3:   startTime,
-			StartDate: startTime,
-			Column5:   endTime,
-			StartDate_2: endTime,
-			Limit:     int64(limit),
+			Column1: sql.NullString{String: input.Type, Valid: hasType},
+			Column2: startTime,
+			Column3: endTime,
+			Limit:   int32(limit),
 		})
 	default: // date
 		activities, err = s.queries.SearchActivities(ctx, db.SearchActivitiesParams{
-			Column1:   sql.NullString{String: input.Type, Valid: hasType},
-			Type:      sql.NullString{String: input.Type, Valid: hasType},
-			Column3:   startTime,
-			StartDate: startTime,
-			Column5:   endTime,
-			StartDate_2: endTime,
-			Limit:     int64(limit),
+			Column1: sql.NullString{String: input.Type, Valid: hasType},
+			Column2: startTime,
+			Column3: endTime,
+			Limit:   int32(limit),
 		})
 	}
 
@@ -678,10 +663,7 @@ func (s *Server) countActivitiesConsolidated(ctx context.Context, req *mcp.CallT
 			return nil, CountActivitiesConsolidatedOutput{}, err
 		}
 		output.ByPeriod = aggregatePeriodCounts(rows, func(r db.GetActivityCountsByMonthRow) (string, string, int64) {
-			month := ""
-			if r.Month != nil {
-				month = fmt.Sprintf("%v", r.Month)
-			}
+			month := r.Month
 			typeName := ""
 			if r.Type.Valid {
 				typeName = r.Type.String
@@ -709,10 +691,7 @@ func (s *Server) countActivitiesConsolidated(ctx context.Context, req *mcp.CallT
 			return nil, CountActivitiesConsolidatedOutput{}, err
 		}
 		output.ByPeriod = aggregatePeriodCountsWeek(rows, func(r db.GetActivityCountsByWeekRow) (string, string, int64) {
-			week := ""
-			if r.Week != nil {
-				week = fmt.Sprintf("%v", r.Week)
-			}
+			week := r.Week
 			typeName := ""
 			if r.Type.Valid {
 				typeName = r.Type.String
@@ -1058,13 +1037,10 @@ func (s *Server) getWeekSummary(ctx context.Context, req *mcp.CallToolRequest, i
 	var err error
 
 	activities, err = s.queries.SearchActivities(ctx, db.SearchActivitiesParams{
-		Column1:     sql.NullString{String: input.Type, Valid: hasType},
-		Type:        sql.NullString{String: input.Type, Valid: hasType},
-		Column3:     startTime,
-		StartDate:   startTime,
-		Column5:     endTime,
-		StartDate_2: endTime,
-		Limit:       100,
+		Column1: sql.NullString{String: input.Type, Valid: hasType},
+		Column2: startTime,
+		Column3: endTime,
+		Limit:   100,
 	})
 	if err != nil {
 		return nil, WeekSummaryOutput{}, fmt.Errorf("fetching week activities: %w", err)
@@ -1092,14 +1068,14 @@ func (s *Server) getWeekSummary(ctx context.Context, req *mcp.CallToolRequest, i
 	}
 
 	output := WeekSummaryOutput{
-		Week:           weekLabel,
-		DateRange:      fmt.Sprintf("%s to %s", weekStart.Format("2006-01-02"), weekEnd.Format("2006-01-02")),
-		ActivityCount:  int64(len(activities)),
-		TotalDistance:  formatDistance(totalDistance),
-		TotalDuration:  formatDuration(totalDuration),
-		TotalCalories:  int(totalCalories),
-		TotalElevation: fmt.Sprintf("%.0fm", totalElevation),
-		Activities:     convertActivities(activities),
+		Week:             weekLabel,
+		DateRange:        fmt.Sprintf("%s to %s", weekStart.Format("2006-01-02"), weekEnd.Format("2006-01-02")),
+		ActivityCount:    int64(len(activities)),
+		TotalDistance:    formatDistance(totalDistance),
+		TotalDuration:    formatDuration(totalDuration),
+		TotalCalories:    int(totalCalories),
+		TotalElevation:   fmt.Sprintf("%.0fm", totalElevation),
+		Activities:       convertActivities(activities),
 		SuggestedActions: SuggestNextActions("week_summary"),
 	}
 

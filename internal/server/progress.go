@@ -51,28 +51,28 @@ type AnalyzeProgressOutput struct {
 }
 
 type PeriodMetrics struct {
-	DateRange     string `json:"date_range"`
-	ActivityCount int64  `json:"activity_count"`
-	Value         string `json:"value"` // Formatted metric value
+	DateRange     string  `json:"date_range"`
+	ActivityCount int64   `json:"activity_count"`
+	Value         string  `json:"value"` // Formatted metric value
 	RawValue      float64 `json:"raw_value,omitempty"`
 }
 
 type CheckTrainingLoadOutput struct {
-	CurrentWeek      WeeklyLoadSummary   `json:"current_week"`
-	RecentWeeks      []WeeklyLoadSummary `json:"recent_weeks"`
-	AverageWeekly    WeeklyLoadSummary   `json:"average_weekly"`
-	LoadStatus       string              `json:"load_status"` // "overreaching", "optimal", "maintaining", "undertraining"
-	LoadChangePercent float64            `json:"load_change_percent"`
-	Insights         []Insight           `json:"insights"`
-	SuggestedActions []SuggestedAction   `json:"suggested_actions"`
+	CurrentWeek       WeeklyLoadSummary   `json:"current_week"`
+	RecentWeeks       []WeeklyLoadSummary `json:"recent_weeks"`
+	AverageWeekly     WeeklyLoadSummary   `json:"average_weekly"`
+	LoadStatus        string              `json:"load_status"` // "overreaching", "optimal", "maintaining", "undertraining"
+	LoadChangePercent float64             `json:"load_change_percent"`
+	Insights          []Insight           `json:"insights"`
+	SuggestedActions  []SuggestedAction   `json:"suggested_actions"`
 }
 
 type WeeklyLoadSummary struct {
-	Week          string `json:"week,omitempty"`
-	ActivityCount int64  `json:"activity_count"`
-	TotalDistance string `json:"total_distance"`
-	TotalDuration string `json:"total_duration"`
-	TotalCalories int    `json:"total_calories,omitempty"`
+	Week           string `json:"week,omitempty"`
+	ActivityCount  int64  `json:"activity_count"`
+	TotalDistance  string `json:"total_distance"`
+	TotalDuration  string `json:"total_duration"`
+	TotalCalories  int    `json:"total_calories,omitempty"`
 	TotalElevation string `json:"total_elevation,omitempty"`
 }
 
@@ -360,16 +360,13 @@ func (s *Server) checkTrainingLoad(ctx context.Context, req *mcp.CallToolRequest
 			return nil, CheckTrainingLoadOutput{}, fmt.Errorf("fetching weekly volume: %w", err)
 		}
 		for _, r := range rows {
-			week := ""
-			if r.Week != nil {
-				week = fmt.Sprintf("%v", r.Week)
-			}
+			week := r.Week
 			weeklyData = append(weeklyData, weeklyVolumeData{
-				Week:          week,
-				ActivityCount: r.ActivityCount,
-				TotalDistance: toFloat64(r.TotalDistance),
-				TotalDuration: toInt64(r.TotalDuration),
-				TotalCalories: toFloat64(r.TotalCalories),
+				Week:           week,
+				ActivityCount:  r.ActivityCount,
+				TotalDistance:  toFloat64(r.TotalDistance),
+				TotalDuration:  toInt64(r.TotalDuration),
+				TotalCalories:  toFloat64(r.TotalCalories),
 				TotalElevation: toFloat64(r.TotalElevation),
 			})
 		}
@@ -382,16 +379,13 @@ func (s *Server) checkTrainingLoad(ctx context.Context, req *mcp.CallToolRequest
 			return nil, CheckTrainingLoadOutput{}, fmt.Errorf("fetching weekly volume: %w", err)
 		}
 		for _, r := range rows {
-			week := ""
-			if r.Week != nil {
-				week = fmt.Sprintf("%v", r.Week)
-			}
+			week := r.Week
 			weeklyData = append(weeklyData, weeklyVolumeData{
-				Week:          week,
-				ActivityCount: r.ActivityCount,
-				TotalDistance: toFloat64(r.TotalDistance),
-				TotalDuration: toInt64(r.TotalDuration),
-				TotalCalories: toFloat64(r.TotalCalories),
+				Week:           week,
+				ActivityCount:  r.ActivityCount,
+				TotalDistance:  toFloat64(r.TotalDistance),
+				TotalDuration:  toInt64(r.TotalDuration),
+				TotalCalories:  toFloat64(r.TotalCalories),
 				TotalElevation: toFloat64(r.TotalElevation),
 			})
 		}
@@ -414,11 +408,11 @@ func (s *Server) checkTrainingLoad(ctx context.Context, req *mcp.CallToolRequest
 		totalActivities += w.ActivityCount
 
 		recentWeeks = append(recentWeeks, WeeklyLoadSummary{
-			Week:          w.Week,
-			ActivityCount: w.ActivityCount,
-			TotalDistance: formatDistance(w.TotalDistance),
-			TotalDuration: formatDuration(w.TotalDuration),
-			TotalCalories: int(w.TotalCalories),
+			Week:           w.Week,
+			ActivityCount:  w.ActivityCount,
+			TotalDistance:  formatDistance(w.TotalDistance),
+			TotalDuration:  formatDuration(w.TotalDuration),
+			TotalCalories:  int(w.TotalCalories),
 			TotalElevation: fmt.Sprintf("%.0fm", w.TotalElevation),
 		})
 	}
@@ -462,19 +456,19 @@ func (s *Server) checkTrainingLoad(ctx context.Context, req *mcp.CallToolRequest
 
 	output := CheckTrainingLoadOutput{
 		CurrentWeek: WeeklyLoadSummary{
-			Week:          currentWeek.Week,
-			ActivityCount: currentWeek.ActivityCount,
-			TotalDistance: formatDistance(currentWeek.TotalDistance),
-			TotalDuration: formatDuration(currentWeek.TotalDuration),
-			TotalCalories: int(currentWeek.TotalCalories),
+			Week:           currentWeek.Week,
+			ActivityCount:  currentWeek.ActivityCount,
+			TotalDistance:  formatDistance(currentWeek.TotalDistance),
+			TotalDuration:  formatDuration(currentWeek.TotalDuration),
+			TotalCalories:  int(currentWeek.TotalCalories),
 			TotalElevation: fmt.Sprintf("%.0fm", currentWeek.TotalElevation),
 		},
 		RecentWeeks: recentWeeks,
 		AverageWeekly: WeeklyLoadSummary{
-			ActivityCount: avgActivities,
-			TotalDistance: formatDistance(avgDistance),
-			TotalDuration: formatDuration(int64(avgDuration)),
-			TotalCalories: int(avgCalories),
+			ActivityCount:  avgActivities,
+			TotalDistance:  formatDistance(avgDistance),
+			TotalDuration:  formatDuration(int64(avgDuration)),
+			TotalCalories:  int(avgCalories),
 			TotalElevation: fmt.Sprintf("%.0fm", avgElevation),
 		},
 		LoadStatus:        loadStatus,
@@ -499,10 +493,10 @@ type periodStatsData struct {
 }
 
 type weeklyVolumeData struct {
-	Week          string
-	ActivityCount int64
-	TotalDistance float64
-	TotalDuration int64
-	TotalCalories float64
+	Week           string
+	ActivityCount  int64
+	TotalDistance  float64
+	TotalDuration  int64
+	TotalCalories  float64
 	TotalElevation float64
 }

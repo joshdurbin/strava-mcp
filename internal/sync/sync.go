@@ -206,7 +206,7 @@ func (s *Service) SyncZonesForActivity(ctx context.Context, activityID int64) er
 // the caller should stop trying to sync zones.
 func (s *Service) SyncZones(ctx context.Context, batchSize int, progress ZoneSyncProgressCallback) (int, error) {
 	// Get activities without zones
-	activityIDs, err := s.queries.GetActivitiesWithoutZones(ctx, int64(batchSize))
+	activityIDs, err := s.queries.GetActivitiesWithoutZones(ctx, int32(batchSize))
 	if err != nil {
 		return 0, fmt.Errorf("getting activities without zones: %w", err)
 	}

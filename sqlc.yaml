@@ -1,11 +1,21 @@
 version: "2"
 sql:
-  - engine: "sqlite"
+  - engine: "postgresql"
+    # The Postgres migrations are the canonical schema: sqlc parses them
+    # directly (goose Up/Down markers included — the Down section is skipped)
+    # and picks up the strftime() shim signatures from CREATE FUNCTION.
     queries: "sql/queries.sql"
-    schema: "sql/migrations/"
+    schema: "sql/postgres/migrations/"
     gen:
       go:
         package: "db"
         out: "internal/db"
         emit_json_tags: true
         emit_empty_slices: true
+        # Query text uses $N placeholders (Postgres syntax). The runtime
+        # drivers are database/sql based on both engines (modernc.org/sqlite
+        # and pgx/v5/stdlib via the internal/store ?-shim, which now passes
+        # $N through unchanged), so codegen targets the database/sql family.
+        # lib/pq is only the marker that selects that family — it is not a
+        # runtime dependency.
+        sql_driver: "github.com/lib/pq"

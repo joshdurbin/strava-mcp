@@ -15,7 +15,7 @@ import (
 type ZonesQuerier interface {
 	GetActivityZones(ctx context.Context, activityID int64) ([]db.ActivityZone, error)
 	GetZoneBuckets(ctx context.Context, activityZoneID int64) ([]db.ZoneBucket, error)
-	GetActivitiesWithZones(ctx context.Context, limit int64) ([]db.GetActivitiesWithZonesRow, error)
+	GetActivitiesWithZones(ctx context.Context, limit int32) ([]db.GetActivitiesWithZonesRow, error)
 	CountActivitiesWithZones(ctx context.Context) (int64, error)
 	CountActivitiesWithoutZones(ctx context.Context) (int64, error)
 	GetHeartRateZoneSummary(ctx context.Context) ([]db.GetHeartRateZoneSummaryRow, error)
@@ -62,11 +62,11 @@ type ZoneData struct {
 }
 
 type ZoneBucket struct {
-	Zone       int     `json:"zone"`        // 1-5
-	MinValue   int     `json:"min_value"`   // BPM or watts
-	MaxValue   int     `json:"max_value"`   // BPM or watts (-1 for unbounded)
-	TimeSpent  string  `json:"time_spent"`  // Human readable
-	Percentage float64 `json:"percentage"`  // % of total zone time
+	Zone       int     `json:"zone"`       // 1-5
+	MinValue   int     `json:"min_value"`  // BPM or watts
+	MaxValue   int     `json:"max_value"`  // BPM or watts (-1 for unbounded)
+	TimeSpent  string  `json:"time_spent"` // Human readable
+	Percentage float64 `json:"percentage"` // % of total zone time
 }
 
 type AnalyzeZonesOutput struct {

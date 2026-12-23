@@ -101,7 +101,7 @@ func (m *MockQuerier) GetActivityZones(ctx context.Context, activityID int64) ([
 func (m *MockQuerier) GetZoneBuckets(ctx context.Context, activityZoneID int64) ([]db.ZoneBucket, error) {
 	return nil, nil
 }
-func (m *MockQuerier) GetActivitiesWithZones(ctx context.Context, limit int64) ([]db.GetActivitiesWithZonesRow, error) {
+func (m *MockQuerier) GetActivitiesWithZones(ctx context.Context, limit int32) ([]db.GetActivitiesWithZonesRow, error) {
 	return nil, nil
 }
 func (m *MockQuerier) CountActivitiesWithZones(ctx context.Context) (int64, error) {
@@ -328,13 +328,18 @@ func (m *MockQuerier) GetWeeklyVolumeByType(ctx context.Context, arg db.GetWeekl
 // Search methods
 func (m *MockQuerier) SearchActivities(ctx context.Context, arg db.SearchActivitiesParams) ([]db.Activity, error) {
 	var result []db.Activity
+	// Column1 carries the optional type filter (production binds a sql.NullString).
+	var typeFilter sql.NullString
+	if ns, ok := arg.Column1.(sql.NullString); ok {
+		typeFilter = ns
+	}
 	for _, a := range m.activities {
 		// Basic filtering
-		if arg.Type.Valid && (!a.Type.Valid || a.Type.String != arg.Type.String) {
+		if typeFilter.Valid && (!a.Type.Valid || a.Type.String != typeFilter.String) {
 			continue
 		}
 		result = append(result, a)
-		if int64(len(result)) >= arg.Limit {
+		if int32(len(result)) >= arg.Limit {
 			break
 		}
 	}
@@ -533,9 +538,9 @@ func TestFormatPace(t *testing.T) {
 		mps      float64
 		expected string
 	}{
-		{2.78, "5:59/km"},  // ~6 min/km pace
-		{3.33, "5:00/km"},  // 5 min/km pace
-		{4.0, "4:10/km"},   // 4 m/s = 4:10/km pace
+		{2.78, "5:59/km"}, // ~6 min/km pace
+		{3.33, "5:00/km"}, // 5 min/km pace
+		{4.0, "4:10/km"},  // 4 m/s = 4:10/km pace
 		{0, ""},
 		{-1, ""},
 	}

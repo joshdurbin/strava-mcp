@@ -111,13 +111,9 @@ func (s *Server) readCurrentWeekSummary(ctx context.Context, req *mcp.ReadResour
 	endTime := sql.NullTime{Time: weekEnd, Valid: true}
 
 	activities, err := s.queries.SearchActivities(ctx, db.SearchActivitiesParams{
-		Column1:     sql.NullString{Valid: false},
-		Type:        sql.NullString{Valid: false},
-		Column3:     startTime,
-		StartDate:   startTime,
-		Column5:     endTime,
-		StartDate_2: endTime,
-		Limit:       100,
+		Column2: startTime,
+		Column3: endTime,
+		Limit:   100,
 	})
 	if err != nil {
 		logging.Error("readCurrentWeekSummary failed", "error", err)

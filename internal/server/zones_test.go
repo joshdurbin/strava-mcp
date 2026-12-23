@@ -45,8 +45,8 @@ func (m *MockZonesQuerier) GetZoneBuckets(ctx context.Context, activityZoneID in
 	return []db.ZoneBucket{}, nil
 }
 
-func (m *MockZonesQuerier) GetActivitiesWithZones(ctx context.Context, limit int64) ([]db.GetActivitiesWithZonesRow, error) {
-	if int64(len(m.activitiesWithZones)) <= limit {
+func (m *MockZonesQuerier) GetActivitiesWithZones(ctx context.Context, limit int32) ([]db.GetActivitiesWithZonesRow, error) {
+	if int64(len(m.activitiesWithZones)) <= int64(limit) {
 		return m.activitiesWithZones, nil
 	}
 	return m.activitiesWithZones[:limit], nil
@@ -263,11 +263,11 @@ func TestAnalyzeZonesHeartrate(t *testing.T) {
 
 	mock := &MockZonesQuerier{
 		hrZoneSummary: []db.GetHeartRateZoneSummaryRow{
-			{ZoneNumber: 1, TotalTime: sql.NullFloat64{Float64: 3600, Valid: true}, AvgTime: sql.NullFloat64{Float64: 600, Valid: true}, ActivityCount: 6},
-			{ZoneNumber: 2, TotalTime: sql.NullFloat64{Float64: 7200, Valid: true}, AvgTime: sql.NullFloat64{Float64: 1200, Valid: true}, ActivityCount: 6},
-			{ZoneNumber: 3, TotalTime: sql.NullFloat64{Float64: 5400, Valid: true}, AvgTime: sql.NullFloat64{Float64: 900, Valid: true}, ActivityCount: 6},
-			{ZoneNumber: 4, TotalTime: sql.NullFloat64{Float64: 1800, Valid: true}, AvgTime: sql.NullFloat64{Float64: 300, Valid: true}, ActivityCount: 6},
-			{ZoneNumber: 5, TotalTime: sql.NullFloat64{Float64: 900, Valid: true}, AvgTime: sql.NullFloat64{Float64: 150, Valid: true}, ActivityCount: 6},
+			{ZoneNumber: 1, TotalTime: 3600, AvgTime: 600, ActivityCount: 6},
+			{ZoneNumber: 2, TotalTime: 7200, AvgTime: 1200, ActivityCount: 6},
+			{ZoneNumber: 3, TotalTime: 5400, AvgTime: 900, ActivityCount: 6},
+			{ZoneNumber: 4, TotalTime: 1800, AvgTime: 300, ActivityCount: 6},
+			{ZoneNumber: 5, TotalTime: 900, AvgTime: 150, ActivityCount: 6},
 		},
 	}
 
@@ -303,9 +303,9 @@ func TestAnalyzeZonesPower(t *testing.T) {
 
 	mock := &MockZonesQuerier{
 		powerZoneSummary: []db.GetPowerZoneSummaryRow{
-			{ZoneNumber: 1, TotalTime: sql.NullFloat64{Float64: 1800, Valid: true}, AvgTime: sql.NullFloat64{Float64: 300, Valid: true}, ActivityCount: 6},
-			{ZoneNumber: 2, TotalTime: sql.NullFloat64{Float64: 3600, Valid: true}, AvgTime: sql.NullFloat64{Float64: 600, Valid: true}, ActivityCount: 6},
-			{ZoneNumber: 3, TotalTime: sql.NullFloat64{Float64: 2400, Valid: true}, AvgTime: sql.NullFloat64{Float64: 400, Valid: true}, ActivityCount: 6},
+			{ZoneNumber: 1, TotalTime: 1800, AvgTime: 300, ActivityCount: 6},
+			{ZoneNumber: 2, TotalTime: 3600, AvgTime: 600, ActivityCount: 6},
+			{ZoneNumber: 3, TotalTime: 2400, AvgTime: 400, ActivityCount: 6},
 		},
 	}
 
@@ -331,7 +331,7 @@ func TestAnalyzeZonesDefaultsToHeartrate(t *testing.T) {
 
 	mock := &MockZonesQuerier{
 		hrZoneSummary: []db.GetHeartRateZoneSummaryRow{
-			{ZoneNumber: 1, TotalTime: sql.NullFloat64{Float64: 1800, Valid: true}, AvgTime: sql.NullFloat64{Float64: 300, Valid: true}, ActivityCount: 6},
+			{ZoneNumber: 1, TotalTime: 1800, AvgTime: 300, ActivityCount: 6},
 		},
 	}
 
@@ -354,8 +354,8 @@ func TestAnalyzeZonesWithTypeFilter(t *testing.T) {
 
 	mock := &MockZonesQuerier{
 		hrZoneSummary: []db.GetHeartRateZoneSummaryRow{
-			{ZoneNumber: 1, TotalTime: sql.NullFloat64{Float64: 1800, Valid: true}, AvgTime: sql.NullFloat64{Float64: 300, Valid: true}, ActivityCount: 3},
-			{ZoneNumber: 2, TotalTime: sql.NullFloat64{Float64: 3600, Valid: true}, AvgTime: sql.NullFloat64{Float64: 600, Valid: true}, ActivityCount: 3},
+			{ZoneNumber: 1, TotalTime: 1800, AvgTime: 300, ActivityCount: 3},
+			{ZoneNumber: 2, TotalTime: 3600, AvgTime: 600, ActivityCount: 3},
 		},
 	}
 
@@ -381,7 +381,7 @@ func TestAnalyzeZonesWithDateRange(t *testing.T) {
 
 	mock := &MockZonesQuerier{
 		hrZoneSummary: []db.GetHeartRateZoneSummaryRow{
-			{ZoneNumber: 1, TotalTime: sql.NullFloat64{Float64: 1200, Valid: true}, AvgTime: sql.NullFloat64{Float64: 400, Valid: true}, ActivityCount: 3},
+			{ZoneNumber: 1, TotalTime: 1200, AvgTime: 400, ActivityCount: 3},
 		},
 	}
 
@@ -444,11 +444,11 @@ func TestZonePercentages(t *testing.T) {
 
 	mock := &MockZonesQuerier{
 		hrZoneSummary: []db.GetHeartRateZoneSummaryRow{
-			{ZoneNumber: 1, TotalTime: sql.NullFloat64{Float64: 1000, Valid: true}, AvgTime: sql.NullFloat64{Float64: 200, Valid: true}, ActivityCount: 5},
-			{ZoneNumber: 2, TotalTime: sql.NullFloat64{Float64: 2000, Valid: true}, AvgTime: sql.NullFloat64{Float64: 400, Valid: true}, ActivityCount: 5},
-			{ZoneNumber: 3, TotalTime: sql.NullFloat64{Float64: 2000, Valid: true}, AvgTime: sql.NullFloat64{Float64: 400, Valid: true}, ActivityCount: 5},
-			{ZoneNumber: 4, TotalTime: sql.NullFloat64{Float64: 4000, Valid: true}, AvgTime: sql.NullFloat64{Float64: 800, Valid: true}, ActivityCount: 5},
-			{ZoneNumber: 5, TotalTime: sql.NullFloat64{Float64: 1000, Valid: true}, AvgTime: sql.NullFloat64{Float64: 200, Valid: true}, ActivityCount: 5},
+			{ZoneNumber: 1, TotalTime: 1000, AvgTime: 200, ActivityCount: 5},
+			{ZoneNumber: 2, TotalTime: 2000, AvgTime: 400, ActivityCount: 5},
+			{ZoneNumber: 3, TotalTime: 2000, AvgTime: 400, ActivityCount: 5},
+			{ZoneNumber: 4, TotalTime: 4000, AvgTime: 800, ActivityCount: 5},
+			{ZoneNumber: 5, TotalTime: 1000, AvgTime: 200, ActivityCount: 5},
 		},
 	}
 
