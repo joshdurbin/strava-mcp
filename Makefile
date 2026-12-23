@@ -1,4 +1,4 @@
-.PHONY: build test test-cover test-postgres clean deps generate vet lint docker-build helm-lint helm-template
+.PHONY: build test test-cover test-postgres test-sentinel clean deps generate vet lint docker-build helm-lint helm-template
 
 build:
 	go build -o strava-mcp .
@@ -18,6 +18,21 @@ test-cover:
 test-postgres:
 	STRAVA_MCP_TEST_DATABASE_URL=$${STRAVA_MCP_TEST_DATABASE_URL:-postgres://postgres:pgtest@localhost:55432/strava_mcp_test?sslmode=disable} \
 		go test -timeout 120s -run TestWeekShim ./internal/store/ -v
+
+# Query sentinel comparison (PLAN.md §2.3): runs EVERY read query from
+# sql/queries.sql against a baseline SQLite snapshot and against Postgres
+# holding the same imported data, then diffs results row-for-row. The
+# snapshot is copied before any mutation; the original is never touched.
+#
+# Usage:
+#   make test-sentinel STRAVA_MCP_SENTINEL_SQLITE=/path/to/baseline.db
+#
+# STRAVA_MCP_TEST_DATABASE_URL defaults to the local pgtest container.
+test-sentinel:
+	@test -n "$(STRAVA_MCP_SENTINEL_SQLITE)" || { echo "usage: make test-sentinel STRAVA_MCP_SENTINEL_SQLITE=/path/to/baseline.db"; exit 1; }
+	STRAVA_MCP_TEST_DATABASE_URL=$${STRAVA_MCP_TEST_DATABASE_URL:-postgres://postgres:pgtest@localhost:55432/strava_mcp_test?sslmode=disable} \
+	STRAVA_MCP_SENTINEL_SQLITE=$(STRAVA_MCP_SENTINEL_SQLITE) \
+		go test -timeout 300s -run TestQuerySentinel ./internal/cmd/ -v
 
 clean:
 	rm -f strava-mcp coverage.out

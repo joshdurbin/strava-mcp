@@ -709,48 +709,55 @@ WHERE type = $1 AND start_date >= $2 AND start_date <= $3
 GROUP BY strftime('%Y-W%W', start_date)
 ORDER BY week DESC;
 
--- Flexible activity search with sorting
+-- Flexible activity search with sorting.
+--
+-- The "(col = $N OR $N IS NULL)" operand order is load-bearing: Postgres
+-- resolves parameter types left-to-right, so a bare "$N IS NULL" appearing
+-- before any typed comparison fails with "could not determine data type of
+-- parameter". Keeping the typed comparison first makes every parameter
+-- inferable (type -> text, start_date -> timestamptz). OR is commutative,
+-- so semantics are unchanged on both engines.
 
 -- name: SearchActivities :many
 SELECT * FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
 ORDER BY start_date DESC
 LIMIT $4;
 
 -- name: SearchActivitiesByDistance :many
 SELECT * FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
   AND distance IS NOT NULL
 ORDER BY distance DESC
 LIMIT $4;
 
 -- name: SearchActivitiesByDuration :many
 SELECT * FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
   AND moving_time IS NOT NULL
 ORDER BY moving_time DESC
 LIMIT $4;
 
 -- name: SearchActivitiesBySpeed :many
 SELECT * FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
   AND average_speed IS NOT NULL
 ORDER BY average_speed DESC
 LIMIT $4;
 
 -- name: SearchActivitiesByElevation :many
 SELECT * FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
   AND total_elevation_gain IS NOT NULL
 ORDER BY total_elevation_gain DESC
 LIMIT $4;

@@ -3022,26 +3022,33 @@ func (q *Queries) SaveAuthConfig(ctx context.Context, arg SaveAuthConfigParams) 
 const searchActivities = `-- name: SearchActivities :many
 
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
 ORDER BY start_date DESC
 LIMIT $4
 `
 
 type SearchActivitiesParams struct {
-	Column1 interface{} `json:"column_1"`
-	Column2 interface{} `json:"column_2"`
-	Column3 interface{} `json:"column_3"`
-	Limit   int32       `json:"limit"`
+	Type        sql.NullString `json:"type"`
+	StartDate   sql.NullTime   `json:"start_date"`
+	StartDate_2 sql.NullTime   `json:"start_date_2"`
+	Limit       int32          `json:"limit"`
 }
 
-// Flexible activity search with sorting
+// Flexible activity search with sorting.
+//
+// The "(col = $N OR $N IS NULL)" operand order is load-bearing: Postgres
+// resolves parameter types left-to-right, so a bare "$N IS NULL" appearing
+// before any typed comparison fails with "could not determine data type of
+// parameter". Keeping the typed comparison first makes every parameter
+// inferable (type -> text, start_date -> timestamptz). OR is commutative,
+// so semantics are unchanged on both engines.
 func (q *Queries) SearchActivities(ctx context.Context, arg SearchActivitiesParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivities,
-		arg.Column1,
-		arg.Column2,
-		arg.Column3,
+		arg.Type,
+		arg.StartDate,
+		arg.StartDate_2,
 		arg.Limit,
 	)
 	if err != nil {
@@ -3087,26 +3094,26 @@ func (q *Queries) SearchActivities(ctx context.Context, arg SearchActivitiesPara
 
 const searchActivitiesByDistance = `-- name: SearchActivitiesByDistance :many
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
   AND distance IS NOT NULL
 ORDER BY distance DESC
 LIMIT $4
 `
 
 type SearchActivitiesByDistanceParams struct {
-	Column1 interface{} `json:"column_1"`
-	Column2 interface{} `json:"column_2"`
-	Column3 interface{} `json:"column_3"`
-	Limit   int32       `json:"limit"`
+	Type        sql.NullString `json:"type"`
+	StartDate   sql.NullTime   `json:"start_date"`
+	StartDate_2 sql.NullTime   `json:"start_date_2"`
+	Limit       int32          `json:"limit"`
 }
 
 func (q *Queries) SearchActivitiesByDistance(ctx context.Context, arg SearchActivitiesByDistanceParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivitiesByDistance,
-		arg.Column1,
-		arg.Column2,
-		arg.Column3,
+		arg.Type,
+		arg.StartDate,
+		arg.StartDate_2,
 		arg.Limit,
 	)
 	if err != nil {
@@ -3152,26 +3159,26 @@ func (q *Queries) SearchActivitiesByDistance(ctx context.Context, arg SearchActi
 
 const searchActivitiesByDuration = `-- name: SearchActivitiesByDuration :many
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
   AND moving_time IS NOT NULL
 ORDER BY moving_time DESC
 LIMIT $4
 `
 
 type SearchActivitiesByDurationParams struct {
-	Column1 interface{} `json:"column_1"`
-	Column2 interface{} `json:"column_2"`
-	Column3 interface{} `json:"column_3"`
-	Limit   int32       `json:"limit"`
+	Type        sql.NullString `json:"type"`
+	StartDate   sql.NullTime   `json:"start_date"`
+	StartDate_2 sql.NullTime   `json:"start_date_2"`
+	Limit       int32          `json:"limit"`
 }
 
 func (q *Queries) SearchActivitiesByDuration(ctx context.Context, arg SearchActivitiesByDurationParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivitiesByDuration,
-		arg.Column1,
-		arg.Column2,
-		arg.Column3,
+		arg.Type,
+		arg.StartDate,
+		arg.StartDate_2,
 		arg.Limit,
 	)
 	if err != nil {
@@ -3217,26 +3224,26 @@ func (q *Queries) SearchActivitiesByDuration(ctx context.Context, arg SearchActi
 
 const searchActivitiesByElevation = `-- name: SearchActivitiesByElevation :many
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
   AND total_elevation_gain IS NOT NULL
 ORDER BY total_elevation_gain DESC
 LIMIT $4
 `
 
 type SearchActivitiesByElevationParams struct {
-	Column1 interface{} `json:"column_1"`
-	Column2 interface{} `json:"column_2"`
-	Column3 interface{} `json:"column_3"`
-	Limit   int32       `json:"limit"`
+	Type        sql.NullString `json:"type"`
+	StartDate   sql.NullTime   `json:"start_date"`
+	StartDate_2 sql.NullTime   `json:"start_date_2"`
+	Limit       int32          `json:"limit"`
 }
 
 func (q *Queries) SearchActivitiesByElevation(ctx context.Context, arg SearchActivitiesByElevationParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivitiesByElevation,
-		arg.Column1,
-		arg.Column2,
-		arg.Column3,
+		arg.Type,
+		arg.StartDate,
+		arg.StartDate_2,
 		arg.Limit,
 	)
 	if err != nil {
@@ -3282,26 +3289,26 @@ func (q *Queries) SearchActivitiesByElevation(ctx context.Context, arg SearchAct
 
 const searchActivitiesBySpeed = `-- name: SearchActivitiesBySpeed :many
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
-WHERE ($1 IS NULL OR type = $1)
-  AND ($2 IS NULL OR start_date >= $2)
-  AND ($3 IS NULL OR start_date <= $3)
+WHERE (type = $1 OR $1 IS NULL)
+  AND (start_date >= $2 OR $2 IS NULL)
+  AND (start_date <= $3 OR $3 IS NULL)
   AND average_speed IS NOT NULL
 ORDER BY average_speed DESC
 LIMIT $4
 `
 
 type SearchActivitiesBySpeedParams struct {
-	Column1 interface{} `json:"column_1"`
-	Column2 interface{} `json:"column_2"`
-	Column3 interface{} `json:"column_3"`
-	Limit   int32       `json:"limit"`
+	Type        sql.NullString `json:"type"`
+	StartDate   sql.NullTime   `json:"start_date"`
+	StartDate_2 sql.NullTime   `json:"start_date_2"`
+	Limit       int32          `json:"limit"`
 }
 
 func (q *Queries) SearchActivitiesBySpeed(ctx context.Context, arg SearchActivitiesBySpeedParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivitiesBySpeed,
-		arg.Column1,
-		arg.Column2,
-		arg.Column3,
+		arg.Type,
+		arg.StartDate,
+		arg.StartDate_2,
 		arg.Limit,
 	)
 	if err != nil {

@@ -328,11 +328,7 @@ func (m *MockQuerier) GetWeeklyVolumeByType(ctx context.Context, arg db.GetWeekl
 // Search methods
 func (m *MockQuerier) SearchActivities(ctx context.Context, arg db.SearchActivitiesParams) ([]db.Activity, error) {
 	var result []db.Activity
-	// Column1 carries the optional type filter (production binds a sql.NullString).
-	var typeFilter sql.NullString
-	if ns, ok := arg.Column1.(sql.NullString); ok {
-		typeFilter = ns
-	}
+	typeFilter := arg.Type
 	for _, a := range m.activities {
 		// Basic filtering
 		if typeFilter.Valid && (!a.Type.Valid || a.Type.String != typeFilter.String) {

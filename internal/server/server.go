@@ -543,37 +543,37 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 	switch sortBy {
 	case "distance":
 		activities, err = s.queries.SearchActivitiesByDistance(ctx, db.SearchActivitiesByDistanceParams{
-			Column1: sql.NullString{String: input.Type, Valid: hasType},
-			Column2: startTime,
-			Column3: endTime,
+			Type: sql.NullString{String: input.Type, Valid: hasType},
+			StartDate: startTime,
+			StartDate_2: endTime,
 			Limit:   int32(limit),
 		})
 	case "duration":
 		activities, err = s.queries.SearchActivitiesByDuration(ctx, db.SearchActivitiesByDurationParams{
-			Column1: sql.NullString{String: input.Type, Valid: hasType},
-			Column2: startTime,
-			Column3: endTime,
+			Type: sql.NullString{String: input.Type, Valid: hasType},
+			StartDate: startTime,
+			StartDate_2: endTime,
 			Limit:   int32(limit),
 		})
 	case "pace", "speed":
 		activities, err = s.queries.SearchActivitiesBySpeed(ctx, db.SearchActivitiesBySpeedParams{
-			Column1: sql.NullString{String: input.Type, Valid: hasType},
-			Column2: startTime,
-			Column3: endTime,
+			Type: sql.NullString{String: input.Type, Valid: hasType},
+			StartDate: startTime,
+			StartDate_2: endTime,
 			Limit:   int32(limit),
 		})
 	case "elevation":
 		activities, err = s.queries.SearchActivitiesByElevation(ctx, db.SearchActivitiesByElevationParams{
-			Column1: sql.NullString{String: input.Type, Valid: hasType},
-			Column2: startTime,
-			Column3: endTime,
+			Type: sql.NullString{String: input.Type, Valid: hasType},
+			StartDate: startTime,
+			StartDate_2: endTime,
 			Limit:   int32(limit),
 		})
 	default: // date
 		activities, err = s.queries.SearchActivities(ctx, db.SearchActivitiesParams{
-			Column1: sql.NullString{String: input.Type, Valid: hasType},
-			Column2: startTime,
-			Column3: endTime,
+			Type: sql.NullString{String: input.Type, Valid: hasType},
+			StartDate: startTime,
+			StartDate_2: endTime,
 			Limit:   int32(limit),
 		})
 	}
@@ -1037,9 +1037,9 @@ func (s *Server) getWeekSummary(ctx context.Context, req *mcp.CallToolRequest, i
 	var err error
 
 	activities, err = s.queries.SearchActivities(ctx, db.SearchActivitiesParams{
-		Column1: sql.NullString{String: input.Type, Valid: hasType},
-		Column2: startTime,
-		Column3: endTime,
+		Type: sql.NullString{String: input.Type, Valid: hasType},
+		StartDate: startTime,
+		StartDate_2: endTime,
 		Limit:   100,
 	})
 	if err != nil {
