@@ -14,14 +14,14 @@ Much of this plan has already started in the working tree (uncommitted, on top o
 |---|---|---|
 | Go 1.26.0 (`go.mod`) | ✅ Done | Plan drafts saying "Go 1.24.0" are stale. |
 | pgx v5.11, goose v3.28, prometheus/client_golang v1.24 in `go.mod` | ✅ Done | |
-| Postgres baseline migration `sql/postgres/migrations/202602201439_initial_schema.sql` | ⚠️ Done, **has a bug** | See §2.1 — `%W` week-numbering shim is wrong. |
-| `sqlite-to-postgres` importer (`internal/cmd/migrate.go` + `internal/store`) | ⚠️ Exists, unproven | Hand-written `internal/store` coexists with sqlc-generated `internal/db` (SQLite). Drift risk — see §2.2. |
+| Postgres baseline migration `sql/postgres/migrations/202602201439_initial_schema.sql` | ✅ Fixed 2026-12-23 | `%W` shim rewritten with SQLite-verified week semantics + tests; see §2.1. Verified against real Postgres 16. |
+| `sqlite-to-postgres` importer (`internal/cmd/migrate.go` + `internal/store`) | ⚠️ Exists, unproven | Hand-written `internal/store` coexists with sqlc-generated `internal/db` (SQLite). Drift risk — see §2.2 (**decision recorded**). |
 | `Dockerfile`, `.dockerignore` | ⚠️ Exists | Review against §5 checklist. |
-| `charts/strava-mcp/` (deployment, service, migration-job, sqlite-migration-job, sync-deployment, sync-cronjob, ingress, servicemonitor, secrets, serviceaccount, NOTES.txt, _helpers.tpl) | ⚠️ Exists, **conflicts with plan** | Secrets-from-values violates §3; CronJob must be deleted at Temporal cutover (§4). |
+| `charts/strava-mcp/` (deployment, service, migration-job, sync-deployment, sync-cronjob, ingress, servicemonitor, secrets, serviceaccount, NOTES.txt, _helpers.tpl) | ⚠️ Mostly aligned 2026-12-23 | Secrets-from-values fixed per §3.3; `sqlite-migration-job.yaml` moved out of chart to `deploy/sqlite-import-job.yaml` per §5.2; `values.schema.json` added (rejects plaintext token fields). CronJob(s) still to be deleted at Temporal cutover (§4/§6). |
 | Temporal SDK, workflows, activities, `schedule apply` | ❌ Not started | **Critical path.** Zero temporal references under `internal/`, no SDK in `go.mod`. |
 | `retryablehttp`, `modernc.org/sqlite` still direct deps | ❌ Not removed | retryablehttp can only be dropped after Step 4 ships; sqlite only after the importer is finalized and `internal/db` is off the SQLite engine. |
-| `values.schema.json`, chart README, `values-k3s.yaml` | ❌ Missing | |
-| Working tree hygiene | ✅ | In-flight work committed as `45f36dd`; Step 1 artifacts committed after. (In-tree now: §2.1 `%W` shim fix in the initial-schema migration + `internal/store/weekshim_test.go` sentinel tests — Step 2 work, uncommitted.) |
+| `values.schema.json`, chart README, `values-k3s.yaml` | ⚠️ Partial | `values.schema.json` ✅ added. Chart README + `values-k3s.yaml` still missing (§5.2). |
+| Working tree hygiene | ✅ | In-flight work committed as baseline `45f36dd`; step work commits on top of it on `postgres-temporal-migration`. |
 
 ---
 
@@ -36,36 +36,17 @@ Much of this plan has already started in the working tree (uncommitted, on top o
 
 ## 2. Step 2 — Postgres schema & query port (finish in-flight work)
 
-### 2.1 BUG: `strftime` `%W` shim has wrong week semantics
+### 2.1 ~~BUG: `strftime` `%W` shim has wrong week semantics~~ — FIXED 2026-12-23
 
-`sql/postgres/migrations/202602201439_initial_schema.sql` emulates `strftime` with a shim mapping `%W` → `to_char(value, 'IYYY-"W"IW')` (ISO week). **These are not equivalent:**
+**Resolution:** the shim in `sql/postgres/migrations/202602201439_initial_schema.sql` was rewritten:
 
-- SQLite `%W`: week-of-year, 00-based, Monday-first; days before the first Monday are week `00`.
-- ISO `IW`: 01-based, Thursday rule; Jan 1–3 can belong to the *previous* ISO year.
-
-Late-December/early-January dates bucket differently and year-boundary labels disagree (e.g., `2024-12-30` is SQLite week `2024-W52`... no — SQLite gives `00`-based `52`, ISO gives `2025-W01`). `sql/queries.sql` (lines ~81–96, ~688–709) still feeds `strftime` for the weekly metric tools.
-
-**Fix (concrete, required):** replace the shim with an explicit SQLite-`%W` implementation:
-
-```sql
-CREATE FUNCTION strftime_week(value timestamptz) ...
--- SQLite %W = floor((doy - (weekday_of_jan1_monday_offset)) / 7), 00-based, Monday-first:
---   extract(dow from date) → Mon=1..Sun=0
---   %W = (doy_of_year - (is_monday_jan1 ? 0 : 1) ... ) / 7  — implement as:
---   floor((extract(doy) - 1 + (7 - extract(isoy dow offset))) ... )
-```
-
-Simplest correct form: `to_char` cannot express it; compute directly:
-
-```sql
--- 00-based Monday-first week number, SQLite %W semantics:
-floor((extract(day from date '...'-date_trunc('year', ts)) -- day-of-year minus 1
-       + extract(isodow from ts) - 1) / 7.0)  -- adjust so Monday=0 in week 1
-```
-
-Do not hand-wave this: the acceptance criterion is the sentinel comparison below, not eyeballed SQL.
-
-Also: the migration currently DROPs the shim later — the weekly queries must be rewritten to call the corrected function (or have their week expressions ported natively) for all remaining uses.
+- `%Y-W%W` now implements SQLite `%W` exactly (00-based, Monday-first, days before the year's first Monday are week `00`, calendar-year label — so `2024-12-30` → `2024-W53`, `2025-01-01` → `2025-W00`, where the old ISO `IYYY-"W"IW` shim said `2025-W01` for both).
+- Formula (in the migration header): `offset = mod(8 - isodow(Jan 1), 7)`; `%W = floor((doy - offset + 6) / 7)`. Two gotchas hit and fixed during implementation, kept here so nobody "simplifies" them away:
+  - PostgreSQL `mod()` takes the sign of the **dividend** (C-style), so `mod(1 - isodow, 7)` goes negative for every year whose Jan 1 is not a Monday and shifts buckets by a week. Use `mod(8 - isodow, 7)`.
+  - goose splits migrations on `;` and does **not** understand `$$` bodies — function definitions are wrapped in `-- +goose StatementBegin/StatementEnd`.
+- Timestamps are normalized `AT TIME ZONE 'UTC'` first: bucketing no longer depends on session TimeZone (SQLite compares UTC text).
+- Unsupported formats now `RAISE EXCEPTION` instead of falling through to `to_char(value, format)` (which silently mis-renders SQLite format specifiers as PG patterns).
+- Verified: `internal/store/weekshim_test.go` — golden year-boundary fixtures + a full 1970-01-01..2100-12-31 day sweep, run against real SQLite (`modernc.org/sqlite`, test-only per §2.3) **and** against real Postgres 16 (`STRAVA_MCP_TEST_DATABASE_URL=... go test -run TestWeekShimPostgres ./internal/store/`, or `make test-postgres`). Weekly queries keep calling `strftime('%Y-W%W', start_date)`, which now resolves correctly on both engines.
 
 ### 2.2 Decide the store strategy (must be explicit)
 
@@ -76,10 +57,13 @@ Two code paths exist: sqlc-generated `internal/db` (engine: sqlite per `sqlc.yam
 
 Explicitly reject maintaining both.
 
+**Decision (2026-12-23): the recommended option is adopted.** `sqlc.yaml` switches to `engine: "postgres"` with `schema:` at `sql/postgres/migrations/` (goose markers stripped into a sqlc-parseable schema file); `internal/db` is regenerated with pgx types and the 92 queries in `sql/queries.sql` are ported per §2.3. `internal/store` + the `pgx_question.go` `?`-placeholder shim become transitional — they exist only to keep the legacy dual-driver serve path and the `sqlite-to-postgres` importer running until the port lands, and are deleted in Step 6 (§6.6). Maintaining both is explicitly rejected; no new code may target `internal/store` after this decision.
+
 ### 2.3 Port & verify queries
 
 - Port all 92 named queries. `strftime`/`%W` sites: lines ~81–96, ~688–709 (weekly metrics); review all others for SQLite-only functions (`datetime`, `julianday`, `IFNULL`, `GROUP_CONCAT`, boolean `=1` idioms).
 - **Sentinel comparison test:** for the baseline SQLite DB and the imported Postgres DB, run every MCP tool query and diff results row-for-row. Include synthetic fixtures around year boundaries: `2023-12-31`, `2024-01-01`, `2024-12-29`–`2025-01-05` (leap-year + ISO-week edge), with activities on each day, asserting the weekly buckets match SQLite `%W` output computed from the original SQLite query (kept runnable in a test harness via `modernc.org/sqlite` *in tests only*).
+- **Week-shim groundwork landed 2026-12-23** (§2.1): `internal/store/weekshim_test.go` carries the year-boundary/leap-day golden fixtures (SQLite ground truth via `modernc.org/sqlite`) and the 1970–2100 full-day sweep, plus a Postgres-gated variant (`STRAVA_MCP_TEST_DATABASE_URL`, `make test-postgres`). The full 92-query sentinel diff still requires the ported queries + an imported Postgres DB (§2.2/§6.1).
 
 ## 3. Step 3 — Config, secrets, and non-interactive startup
 
@@ -93,12 +77,15 @@ Explicitly reject maintaining both.
 - Mount `DATABASE_URL`, Strava client credentials, and the rotating token set as projected volume files (`readOnly: true`). No env var interpolation, no CLI flags carrying secrets, no secrets in logs.
 - **Token Secret is pre-created and excluded from GitOps.** The worker patches it via JSON Patch (test-and-set on a generation annotation, §4.3). The serve Deployment mounts it read-only.
 
-### 3.3 Chart secrets conflict — required fix
+### 3.3 ~~Chart secrets conflict — required fix~~ — FIXED 2026-12-23
 
-`charts/strava-mcp/templates/secrets.yaml` currently renders `DATABASE_URL`, `STRAVA_CLIENT_SECRET`, `STRAVA_ACCESS_TOKEN`, `STRAVA_REFRESH_TOKEN`, `STRAVA_TOKEN_EXPIRES_AT` from Helm values. This violates the policy above and lets GitOps clobber the worker's rotated tokens.
+`charts/strava-mcp/templates/secrets.yaml` used to render `DATABASE_URL`, `STRAVA_CLIENT_SECRET`, `STRAVA_ACCESS_TOKEN`, `STRAVA_REFRESH_TOKEN`, `STRAVA_TOKEN_EXPIRES_AT` from Helm values, violating the §3.2 policy and letting GitOps clobber the worker's rotated tokens.
 
-- Delete the token/credential-from-values path from the chart (or gate it behind `auth.create` documented as dev-only, with the token Secret explicitly excluded from the Helm release in production values).
-- `DATABASE_URL` may stay chart-managed if desired (static, non-rotating) — decide explicitly; document whichever you choose.
+**Resolution:**
+
+- The token/credential-from-values path is **deleted** (`auth.create`, `auth.clientId`, `auth.clientSecret`, `auth.accessToken`, `auth.refreshToken`, `auth.tokenExpiresAt` are gone from values and templates). The chart only *references* the pre-created token Secret via `auth.existingSecret` (default `<fullname>-auth`); `values.schema.json` rejects any plaintext token field.
+- **Explicit decision — `DATABASE_URL` stays chart-managed** (static, non-rotating): rendered from `postgres.databaseUrl` when set; `postgres.existingSecret` remains the escape hatch to keep it out of GitOps entirely. Documented in `values.yaml` and the `secrets.yaml` header.
+- Remaining §3.2/§3.3 work lives in §3.1/§3.4 (run.go env-token path, projected-volume mounts, advisory lock) — tracked there, not here.
 
 ### 3.4 Advisory lock + file projection timing
 
@@ -151,14 +138,14 @@ If Temporal cluster readiness on the Pi-hosted k3s is the long pole: refactor th
 
 ### 5.2 Chart completion
 
-- Add `values.schema.json` (plan requires it; enforce types, required fields, and disallow plaintext token fields in the production schema).
+- ✅ Add `values.schema.json` (added 2026-12-23: enforces types/required fields; `additionalProperties: false` and a token-field-free `auth` block reject plaintext credentials/tokens).
 - Add chart README (values reference, pre-created-Secret runbook, `schedule apply` instructions).
 - Add `values-k3s.yaml` profile: ARM64, resource requests/limits sized for Pi k3s, single-replica serve + worker, local-path/default StorageClass assumptions.
 - Serve Deployment: read-only Postgres creds; no write access.
 - Worker Deployment: Temporal + Strava + writer creds; projected Secret volumes; readiness probe that doesn't depend on interactive startup.
-- Keep `migration-job.yaml` (Goose `up` via `internal/cmd/migrate.go` or a goose entrypoint) as a pre-install/pre-upgrade hook or standalone Job — decide and document; it must be idempotent and safe to re-run.
-- Delete `sync-cronjob.yaml` and `sync-deployment.yaml` at Temporal cutover; delete `sqlite-migration-job.yaml` from the production chart (importer stays as a manual kubectl-run Job manifest outside the chart, or a documented `make` target).
-- Fix `secrets.yaml` per §3.3.
+- Keep `migration-job.yaml` (Goose `up` via `internal/cmd/migrate.go` or a goose entrypoint) as a pre-install/pre-upgrade hook or standalone Job — decide and document; it must be idempotent and safe to re-run. (Goose `Up` is idempotent by version tracking; re-runs are no-ops.)
+- ✅ Delete `sqlite-migration-job.yaml` from the production chart (done 2026-12-23: importer manifest moved to `deploy/sqlite-import-job.yaml`, manually run via kubectl). `sync-cronjob.yaml` and `sync-deployment.yaml` still to be deleted **at Temporal cutover** (§6.4).
+- ✅ Fix `secrets.yaml` per §3.3 (done 2026-12-23, see §3.3).
 
 ### 5.3 Observability
 
