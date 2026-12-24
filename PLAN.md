@@ -17,7 +17,7 @@ Much of this plan has already started in the working tree (uncommitted, on top o
 | Postgres baseline migration `sql/postgres/migrations/202602201439_initial_schema.sql` | ✅ Fixed 2026-12-23 | `%W` shim rewritten with SQLite-verified week semantics + tests; see §2.1. Verified against real Postgres 16. |
 | `sqlite-to-postgres` importer (`internal/cmd/migrate.go` + `internal/store`) | ✅ Proven 2026-12-23 | Store decision recorded (§2.2) and the sqlc→postgres port landed (`16f8088`); the importer ran real baseline data (5,506 activities) into Postgres 16 inside the sentinel harness with a row-for-row query diff (§2.3). `internal/store` deleted at Step 6 (§6.6). |
 | `Dockerfile`, `.dockerignore` | ⚠️ Exists | Review against §5 checklist. |
-| `charts/strava-mcp/` (deployment, service, migration-job, sync-deployment, sync-cronjob, ingress, servicemonitor, secrets, serviceaccount, NOTES.txt, _helpers.tpl) | ⚠️ Mostly aligned 2026-12-23 | Secrets-from-values fixed per §3.3; `sqlite-migration-job.yaml` moved out of chart to `deploy/sqlite-import-job.yaml` per §5.2; `values.schema.json` added (rejects plaintext token fields). CronJob(s) still to be deleted at Temporal cutover (§4/§6). |
+| `charts/strava-mcp/` (deployment, service, migration-job, temporal-worker, ingress, servicemonitor, secrets, serviceaccount, NOTES.txt, _helpers.tpl) | ✅ Done 2026-12-23 | Secrets-from-values fixed per §3.3; `values.schema.json` added (rejects plaintext token fields); worker Deployment added per §5.2; `sync-deployment.yaml`/`sync-cronjob.yaml` and the SQLite importer deleted at the Step 6 cutover. |
 | Temporal SDK, workflows, activities, `schedule apply` | 🟡 In progress 2026-12-23 | `go.temporal.io/sdk` v1.53.0 landed; `internal/temporal` package (3 workflows, 7 activities, quota deferral types, advisory-lock token rotation, worker + `schedule apply/list/terminate` CLI) implemented and verified live against the k3s Temporal cluster (schedule create/update, workflow runs, activity retry policies). Temporal-owned retries landed (`retryablehttp` deleted from the client; 429s are typed deferrals; permanent 4xx are non-retryable ApplicationErrors). §4.3 JSON-Patch Secret rotation landed (commit 3): `internal/kube` minimal in-cluster client, generation-annotated test-and-set patch, projection wait, secret-rotator RBAC in the chart. |
 | `retryablehttp`, `modernc.org/sqlite` still direct deps | 🟡 retryablehttp removed 2026-12-23 | `retryablehttp` dropped from `go.mod`/`go.sum` (Step 4 commit 2 — client now single-attempt; Temporal retry policies own transient retries). sqlite only after `internal/db` is off the SQLite engine; retained test-only for the `%W` sentinel sweep. |
 | `values.schema.json`, chart README, `values-k3s.yaml` | ✅ Done 2026-12-23 | All three landed (§5.2): schema enforces types and rejects plaintext token fields; README covers values reference + Secret runbook + `schedule apply` + cutover order; `values-k3s.yaml` is the Pi profile (multi-arch image, worker enabled, legacy sync off). |
@@ -119,7 +119,7 @@ Explicitly reject maintaining both.
 
 ## 4. Step 4 — Temporal (the real critical path)
 
-**Status: 🟡 IN PROGRESS (2026-12-23).** Commits 1–3 of 3 landed: `internal/temporal` package + worker + `schedule apply` CLI verified end-to-end against the live k3s Temporal cluster (namespace `default`; schedules `strava-mcp-sync-delta` / `strava-mcp-zone-sync` / `strava-mcp-token-refresh`, overlap policy SKIP); client-side retry machinery removed in favour of Temporal retry policies + typed quota deferrals; §4.3 Secret JSON-Patch rotation implemented with unit tests. Remaining §4 work is the chart-side temporal-worker deployment (§5). The chart currently schedules sync via `sync-cronjob.yaml` + `sync-deployment.yaml`; those are deleted at cutover (§6).
+**Status: ✅ COMPLETE (2026-12-23).** `internal/temporal` package + worker + `schedule apply` CLI verified end-to-end against the live k3s Temporal cluster (namespace `default`; schedules `strava-mcp-sync-delta` / `strava-mcp-zone-sync` / `strava-mcp-token-refresh`, overlap policy SKIP); client-side retry machinery removed in favour of Temporal retry policies + typed quota deferrals; §4.3 Secret JSON-Patch rotation implemented with unit tests. The chart-side worker deployment (§5) landed, and the legacy `sync-cronjob.yaml`/`sync-deployment.yaml` were deleted at the Step 6 cutover — Temporal is now the only sync path.
 
 ### 4.1 Components
 
@@ -159,7 +159,7 @@ If Temporal cluster readiness on the Pi-hosted k3s is the long pole: refactor th
 
 ### 5.1 Dockerfile (review existing)
 
-**Status: ✅ Reviewed 2026-12-23.** Multi-stage, `CGO_ENABLED=0`, distroless `static-debian12:nonroot`, non-root USER, single binary with role subcommands (`serve` / `sync` / `temporal worker` / `migrate`) — one image, separate Deployments. `WORKDIR /` + `COPY sql /sql` is required: goose loads migrations via repo-relative `os.DirFS`. Multi-arch added to CI (`docker.yml`: qemu + `platforms: linux/amd64,linux/arm64`). Remaining: `modernc.org/sqlite` un-retirement from the production path is Step 6 (§6.7); the importer shares the image but only ever runs as the standalone Job — acceptable per plan.
+**Status: ✅ Complete (2026-12-23).** Multi-stage, `CGO_ENABLED=0`, distroless `static-debian12:nonroot`, non-root USER, single binary with role subcommands (`serve` / `temporal worker` / `migrate up` / `auth bootstrap`) — one image, separate Deployments. `WORKDIR /` + `COPY sql /sql` is required: goose loads migrations via repo-relative `os.DirFS`. Multi-arch in CI (`docker.yml`: qemu + `platforms: linux/amd64,linux/arm64`). The legacy `sync` role and the importer Job are gone (Step 6); `modernc.org/sqlite` retired from every buildable import path (§6.7).
 
 ### 5.2 Chart completion
 
@@ -220,15 +220,22 @@ the chart template (there is no live CronJob to preserve).
 
 ## 7. Acceptance tests
 
-- Golden-file diff: all MCP tools, same inputs → same outputs, SQLite baseline vs Postgres.
-- Week-boundary fixtures (§2.3) pass.
-- 429 simulation (mock Strava returning 429 + headers): workflow defers, resumes exactly at window reset, never exceeds the 15-min or daily budget under replay.
-- Token rotation: two concurrent worker replicas → exactly one rotator (advisory lock), Secret patched once, stale-projection deferral observed, no Strava refresh-token invalidation.
-- Crash mid-sync: watermark unchanged until interval completes; 48h overlap recovers late-uploaded activities.
-- No interactive path: start serve/worker with no TTY → runs or fails fast, never blocks on stdin/browser.
+Status (2026-12-23): not yet formally executed; scoping updated for the
+starting-over decision (fresh Postgres, no SQLite baseline, legacy stack deleted).
+
+- ~~Golden-file diff: all MCP tools, same inputs → same outputs, SQLite baseline vs Postgres.~~ **Voided** (SQLite baseline retired with Step 6). Replacement: re-capture the tool contract against the fresh Postgres deployment and eyeball against the pre-migration outputs recorded in git history.
+- Week-boundary fixtures (§2.3): week semantics were SQLite-verified in Step 2; the sentinel harness that proved query equivalence is deleted. Remaining check: week-boundary queries against the fresh deployment return sane groupings.
+- 429 simulation (mock Strava returning 429 + headers): workflow defers, resumes exactly at window reset, never exceeds the 15-min or daily budget under replay. **Not yet run** — runnable as a unit/integration test with an httptest mock; natural next coding task.
+- Token rotation: two concurrent worker replicas → exactly one rotator (advisory lock), Secret patched once, stale-projection deferral observed, no Strava refresh-token invalidation. **Not yet run** — JSON-Patch mechanics are unit-tested; the concurrency scenario is not.
+- Crash mid-sync: watermark unchanged until interval completes; 48h overlap recovers late-uploaded activities. **Not yet run** — needs the Temporal test environment.
+- No interactive path: start serve/worker with no TTY → runs or fails fast, never blocks on stdin/browser. **Not yet run** — cheap smoke test.
 
 ## 8. Rollback
 
-- Keep the last-known-good SQLite binary + DB snapshot until Postgres has survived a full sync cycle + one token rotation.
-- Rollback rule: **never resume the SQLite writer with stale tokens** — after any rollback that spans a token rotation, re-bootstrap tokens via the dev `auth bootstrap` command before restarting the old stack.
-- Temporal schedules must be paused/deleted before falling back to the CronJob manifest (kept in git history) to avoid double-writers.
+Updated for the starting-over world (2026-12-23): the SQLite stack no longer
+exists in this repo, so classic binary/DB rollback is not available — the
+migration is forward-only at the code level.
+
+- The pre-migration stack (binary at tag/commit `45f36dd`-era + SQLite snapshot) remains recoverable from git history and is the only rollback target. Never resume it with stale tokens: after any rollback that spans a token rotation, re-bootstrap via `strava-mcp auth bootstrap` before starting the old stack.
+- If the new deployment misbehaves but the schema is intact: `strava-mcp temporal schedule terminate`, then roll the chart/image back. Temporal schedules must be terminated before any fallback to the legacy CronJob manifest (kept in git history) to avoid double-writers.
+- There is no in-place downgrade path between Postgres and SQLite (no importer ships). Rollback to SQLite means re-pointing the old binary at its old snapshot file, which will be stale by exactly the downtime window.
