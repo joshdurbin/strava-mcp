@@ -10,6 +10,7 @@ import (
 	sdktemporal "go.temporal.io/sdk/temporal"
 
 	"github.com/joshdurbin/strava-mcp/internal/auth"
+	"github.com/joshdurbin/strava-mcp/internal/kube"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	"github.com/joshdurbin/strava-mcp/internal/observability"
 	"github.com/joshdurbin/strava-mcp/internal/store"
@@ -53,6 +54,15 @@ const tokenAdvisoryLockKey int64 = 0x537472617661 // "Strava"
 type ActivityDeps struct {
 	Store   *store.Store
 	Storage *auth.Storage
+
+	// SecretRotation configures the §4.3 Kubernetes auth-Secret rotation.
+	// The zero value (Enabled=false) disables it for local development.
+	SecretRotation SecretRotationConfig
+
+	// NewKubeRuntime overrides how the kube.Runtime is constructed
+	// (tests inject a Runtime pointed at a fake API server). Nil means
+	// kube.New with the configured namespace/API server.
+	NewKubeRuntime func(kube.Config) (*kube.Runtime, error)
 }
 
 // FetchPageResult is the success payload of FetchActivityPage. Quota
@@ -84,6 +94,10 @@ type Activities struct {
 	lastRateLimit       strava.RateLimitInfo
 	lastRateLimitAt     time.Time
 	zonePremiumRequired bool
+
+	kubeOnce sync.Once
+	kubeRT   *kube.Runtime
+	kubeErr  error
 }
 
 // NewActivities creates the activity implementation for worker registration.
@@ -258,11 +272,18 @@ func classifyAPIError(err error) error {
 }
 
 // RefreshTokenIfNeeded refreshes the stored Strava tokens when the access
-// token expires within 10 minutes (matching the legacy TokenRefresher). On
-// Postgres the rotation is serialized with a session advisory lock held on a
-// pinned connection, so concurrent worker replicas cannot rotate twice.
-// Returns true when tokens were rotated.
-func (a *Activities) RefreshTokenIfNeeded(ctx context.Context) (bool, error) {
+// token expires within 10 minutes (matching the legacy TokenRefresher), then
+// reconciles the projected auth Secret with the canonical database tokens
+// (PLAN.md §4.3). On Postgres the rotation is serialized with a session
+// advisory lock held on a pinned connection, so concurrent worker replicas
+// cannot rotate twice.
+//
+// Secret reconciliation runs after the lock is released: the database is the
+// canonical store, and the Secret patch carries its own test predicate on
+// the generation annotation, so the (potentially slow) projection wait must
+// not hold the rotation lock.
+func (a *Activities) RefreshTokenIfNeeded(ctx context.Context) (TokenRefreshResult, error) {
+	result := TokenRefreshResult{}
 	var refreshed bool
 	acquired, err := withAdvisoryLock(ctx, a.deps.Store, tokenAdvisoryLockKey, func() error {
 		tokens, err := a.deps.Storage.LoadTokens()
@@ -300,12 +321,39 @@ func (a *Activities) RefreshTokenIfNeeded(ctx context.Context) (bool, error) {
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return result, err
 	}
 	if !acquired {
 		logging.Logger.Info().Msg("token refresh skipped - another worker holds the rotation lock")
+		return result, nil
 	}
-	return refreshed, nil
+	result.Refreshed = refreshed
+
+	if !a.deps.SecretRotation.Enabled {
+		return result, nil
+	}
+
+	// Reconcile the auth Secret with the canonical DB tokens. Re-read from
+	// the database so the patch always carries exactly what the lock just
+	// committed. This also heals a Secret left behind by a crash between
+	// the database write and the previous Secret patch.
+	tokens, err := a.deps.Storage.LoadTokens()
+	if err != nil {
+		return result, fmt.Errorf("loading tokens for Secret reconciliation: %w", err)
+	}
+	patched, pending, err := a.rotateSecret(ctx, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt)
+	if err != nil {
+		return result, err
+	}
+	result.SecretPatched = patched
+	result.Pending = pending
+	if pending != nil {
+		logging.Logger.Warn().
+			Str("reason", pending.Reason).
+			Dur("retry_in", pending.Wait).
+			Msg("token rotation pending - workflow will defer and re-run")
+	}
+	return result, nil
 }
 
 // RecordSyncRun keeps parity with the legacy observability counters
@@ -371,6 +419,32 @@ func (a *Activities) proactiveDeferral() *RateLimitDeferral {
 		info.TimeUntilDailyReset = 0
 	}
 	return DeferForRateLimit(info)
+}
+
+// kubeClient returns the lazily-constructed Kubernetes runtime used for
+// auth-Secret rotation, or an error when Secret rotation is disabled or the
+// in-cluster credentials are missing.
+func (a *Activities) kubeClient() (*kube.Runtime, error) {
+	if !a.deps.SecretRotation.Enabled {
+		return nil, errors.New("secret rotation is disabled (set STRAVA_MCP_AUTH_SECRET to enable)")
+	}
+	a.kubeOnce.Do(func() {
+		if a.deps.NewKubeRuntime != nil {
+			a.kubeRT, a.kubeErr = a.deps.NewKubeRuntime(kube.Config{
+				Namespace:    a.deps.SecretRotation.Namespace,
+				APIServerURL: a.deps.SecretRotation.APIServerURL,
+			})
+			return
+		}
+		a.kubeRT, a.kubeErr = kube.New(kube.Config{
+			Namespace:    a.deps.SecretRotation.Namespace,
+			APIServerURL: a.deps.SecretRotation.APIServerURL,
+		})
+	})
+	if a.kubeErr != nil {
+		return nil, fmt.Errorf("setting up the Kubernetes client for secret rotation: %w", a.kubeErr)
+	}
+	return a.kubeRT, nil
 }
 
 // withAdvisoryLock runs fn while holding a Postgres session advisory lock

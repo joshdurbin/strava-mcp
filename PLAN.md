@@ -18,7 +18,7 @@ Much of this plan has already started in the working tree (uncommitted, on top o
 | `sqlite-to-postgres` importer (`internal/cmd/migrate.go` + `internal/store`) | ✅ Proven 2026-12-23 | Store decision recorded (§2.2) and the sqlc→postgres port landed (`16f8088`); the importer ran real baseline data (5,506 activities) into Postgres 16 inside the sentinel harness with a row-for-row query diff (§2.3). `internal/store` deleted at Step 6 (§6.6). |
 | `Dockerfile`, `.dockerignore` | ⚠️ Exists | Review against §5 checklist. |
 | `charts/strava-mcp/` (deployment, service, migration-job, sync-deployment, sync-cronjob, ingress, servicemonitor, secrets, serviceaccount, NOTES.txt, _helpers.tpl) | ⚠️ Mostly aligned 2026-12-23 | Secrets-from-values fixed per §3.3; `sqlite-migration-job.yaml` moved out of chart to `deploy/sqlite-import-job.yaml` per §5.2; `values.schema.json` added (rejects plaintext token fields). CronJob(s) still to be deleted at Temporal cutover (§4/§6). |
-| Temporal SDK, workflows, activities, `schedule apply` | 🟡 In progress 2026-12-23 | `go.temporal.io/sdk` v1.53.0 landed; `internal/temporal` package (3 workflows, 7 activities, quota deferral types, advisory-lock token rotation, worker + `schedule apply/list/terminate` CLI) implemented and verified live against the k3s Temporal cluster (schedule create/update, workflow runs, activity retry policies). Temporal-owned retries landed (`retryablehttp` deleted from the client; 429s are typed deferrals; permanent 4xx are non-retryable ApplicationErrors). Remaining: §4.3 JSON-Patch Secret rotation (commit 3). |
+| Temporal SDK, workflows, activities, `schedule apply` | 🟡 In progress 2026-12-23 | `go.temporal.io/sdk` v1.53.0 landed; `internal/temporal` package (3 workflows, 7 activities, quota deferral types, advisory-lock token rotation, worker + `schedule apply/list/terminate` CLI) implemented and verified live against the k3s Temporal cluster (schedule create/update, workflow runs, activity retry policies). Temporal-owned retries landed (`retryablehttp` deleted from the client; 429s are typed deferrals; permanent 4xx are non-retryable ApplicationErrors). §4.3 JSON-Patch Secret rotation landed (commit 3): `internal/kube` minimal in-cluster client, generation-annotated test-and-set patch, projection wait, secret-rotator RBAC in the chart. |
 | `retryablehttp`, `modernc.org/sqlite` still direct deps | 🟡 retryablehttp removed 2026-12-23 | `retryablehttp` dropped from `go.mod`/`go.sum` (Step 4 commit 2 — client now single-attempt; Temporal retry policies own transient retries). sqlite only after `internal/db` is off the SQLite engine; retained test-only for the `%W` sentinel sweep. |
 | `values.schema.json`, chart README, `values-k3s.yaml` | ⚠️ Partial | `values.schema.json` ✅ added. Chart README + `values-k3s.yaml` still missing (§5.2). |
 | Working tree hygiene | ✅ | In-flight work committed as baseline `45f36dd`; step work commits on top of it on `postgres-temporal-migration`. |
@@ -99,7 +99,7 @@ Explicitly reject maintaining both.
 - Chart: new `strava-mcp.secretVolume`/`secretVolumeMount` helpers render a read-only projected volume at `/run/secrets` (db Secret key → `STRAVA_MCP_DATABASE_URL`, auth Secret's five keys → same-named files; both sources `optional: true` so a missing Secret surfaces as a clear app fail-fast, not a stuck pod). Wired into the server Deployment, sync Deployment, sync CronJob, and migration Job; all `secretKeyRef` env injections and the sync `envFrom` removed. `deploy/sqlite-import-job.yaml` switched to the same file projection.
 - `migrate sqlite-to-postgres` now resolves the target URL from flag → secret file → env (previously the env/secret path was never read — the `deploy/` job manifest's URL injection was dead weight; fixed as a side effect).
 - `--database-url` flag kept for dev convenience only; help text says so and the chart never passes it.
-- Still pending: worker-side JSON Patch test-and-set against the token Secret (§4.3, lands with the Temporal token-rotation workflow) and the §3.4 projection-timing poll budget.
+- ✅ Landed with commit 3: worker-side JSON Patch test-and-set against the token Secret (§4.3) and the §3.4 projection-timing poll budget (`internal/temporal/secretrotation.go`).
 
 ### 3.3 ~~Chart secrets conflict — required fix~~ — FIXED 2026-12-23
 
@@ -119,7 +119,7 @@ Explicitly reject maintaining both.
 
 ## 4. Step 4 — Temporal (the real critical path)
 
-**Status: 🟡 IN PROGRESS (2026-12-23).** Commits 1–2 of 3 landed: `internal/temporal` package + worker + `schedule apply` CLI verified end-to-end against the live k3s Temporal cluster (namespace `default`; schedules `strava-mcp-sync-delta` / `strava-mcp-zone-sync` / `strava-mcp-token-refresh`, overlap policy SKIP), and client-side retry machinery removed in favour of Temporal retry policies + typed quota deferrals. Commit 3 (§4.3 Secret JSON-Patch rotation) is still open. The chart currently schedules sync via `sync-cronjob.yaml` + `sync-deployment.yaml`; those are deleted at cutover (§6).
+**Status: 🟡 IN PROGRESS (2026-12-23).** Commits 1–3 of 3 landed: `internal/temporal` package + worker + `schedule apply` CLI verified end-to-end against the live k3s Temporal cluster (namespace `default`; schedules `strava-mcp-sync-delta` / `strava-mcp-zone-sync` / `strava-mcp-token-refresh`, overlap policy SKIP); client-side retry machinery removed in favour of Temporal retry policies + typed quota deferrals; §4.3 Secret JSON-Patch rotation implemented with unit tests. Remaining §4 work is the chart-side temporal-worker deployment (§5). The chart currently schedules sync via `sync-cronjob.yaml` + `sync-deployment.yaml`; those are deleted at cutover (§6).
 
 ### 4.1 Components
 
@@ -141,13 +141,15 @@ Strava limits: 100 req / 15-min window (windows reset at :00/:15/:30/:45), 1000/
 
 ### 4.3 Token rotation flow
 
-**Status: partial.** ✅ Step 2 shipped: `RefreshTokenIfNeeded` activity takes a Postgres session advisory lock on a pinned connection (single rotator; skipped on single-process SQLite) and refreshes/stores tokens in the DB. ⬜ Steps 1/4/5 (projected-Secret generation read, JSON Patch with test predicate, projected-file wait) need the k8s client decision (`client-go` not yet in `go.mod`).
+**Status: ✅ Implemented (2026-12-23, commit 3).** Decision: **no client-go** — `internal/kube` is a ~270-line hand-rolled in-cluster REST client (net/http only) doing GET + JSON-Patch PATCH on one Secret, matching the repo's lean HTTP style; revisit client-go only if needs grow (watch, retries, auth refresh).
 
-1. Read current token file (projected Secret) + generation annotation.
-2. ✅ Acquire Postgres advisory lock (single rotator).
-3. Refresh with Strava. ✅ (DB storage today; Secret JSON Patch pending)
-4. `kubectl`-free in-cluster path: JSON Patch the Secret with a test predicate on the generation annotation; if the test fails, re-read and retry once, then defer.
-5. Wait for the projected file to reflect the new generation (budget per §3.4) before resuming sync — **never resume the sync writer with stale tokens.**
+1. ✅ Read the current Secret via the API server (base64 data decoded; generation annotation from `metadata.annotations`).
+2. ✅ Acquire Postgres advisory lock (single rotator). The Secret patch happens **after** the lock releases — DB is canonical and the patch carries its own test predicate, so the projection wait never holds the lock.
+3. ✅ Refresh with Strava, store in DB, then reload tokens from the DB and JSON-Patch the Secret (reconciles-on-every-tick heals a Secret left behind by a crash between the DB write and the previous patch).
+4. ✅ `kubectl`-free in-cluster path: JSON Patch with a test predicate on `strava-mcp/token-generation` (whole annotations map added when absent, per RFC 6902 parent rules); on 409/422 re-read and retry once, then defer as a typed `RotationPending` result. Rotation runs on every token-refresh tick, not just on refresh.
+5. ✅ Wait for the projected file to reflect the new access token (5s poll / 150s budget per §3.4) before declaring success; timeout is another typed deferral. `TokenRefreshWorkflow` sleeps `Pending.Wait` and re-runs the idempotent activity (bounded at 10 rounds, then a non-retryable ApplicationError so a stuck run surfaces instead of blocking the SKIP schedule forever).
+
+Chart: `templates/secret-rotator-rbac.yaml` grants the ServiceAccount `get`+`patch` on the auth Secret only (`resourceNames`-scoped, `auth.rotateSecret` gate). Worker config: `--auth-secret` / `STRAVA_MCP_AUTH_SECRET` (empty = rotation disabled, local dev). Legacy CLI path (`--kube-secret` kubectl merge-patch bootstrap) untouched.
 
 ### 4.4 De-risking option (consider before big-bang)
 

@@ -49,6 +49,10 @@
         "existingSecret": {
           "type": "string",
           "description": "Name of the pre-created Secret holding STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET, STRAVA_ACCESS_TOKEN, STRAVA_REFRESH_TOKEN, STRAVA_TOKEN_EXPIRES_AT."
+        },
+        "rotateSecret": {
+          "type": "boolean",
+          "description": "Grant the ServiceAccount get+patch on the auth Secret so the in-cluster Temporal worker can rotate tokens (PLAN.md §4.3)."
         }
       }
     },

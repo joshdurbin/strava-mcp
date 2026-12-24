@@ -14,6 +14,7 @@ var (
 	temporalAddress   string
 	temporalNamespace string
 	temporalTaskQueue string
+	authSecretName    string
 )
 
 func temporalCmd() *cobra.Command {
@@ -74,6 +75,18 @@ func addTemporalFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&temporalAddress, "temporal-address", envOrDefault("TEMPORAL_ADDRESS", "localhost:7233"), "Temporal frontend address (host:port)")
 	cmd.Flags().StringVar(&temporalNamespace, "temporal-namespace", envOrDefault("TEMPORAL_NAMESPACE", "default"), "Temporal namespace")
 	cmd.Flags().StringVar(&temporalTaskQueue, "task-queue", "strava-mcp", "Temporal task queue for workflows and activities")
+	cmd.Flags().StringVar(&authSecretName, "auth-secret", envOrDefault("STRAVA_MCP_AUTH_SECRET", ""), "name of the pre-created Kubernetes auth Secret to JSON-Patch rotated tokens into (PLAN.md §4.3); empty disables Secret rotation (local development)")
+}
+
+// secretRotationConfig builds the §4.3 Secret rotation configuration. The
+// auth Secret *name* is configuration, not a secret value, so it may come
+// from a flag/env; the token values themselves stay in the projected volume.
+func secretRotationConfig() stravatemprol.SecretRotationConfig {
+	return stravatemprol.SecretRotationConfig{
+		Enabled:    authSecretName != "",
+		SecretName: authSecretName,
+		SecretsDir: secretsDir(),
+	}
 }
 
 func temporalClientConfig() stravatemprol.ClientConfig {
@@ -110,8 +123,9 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 		Client:    tc,
 		TaskQueue: temporalTaskQueue,
 		Deps: stravatemprol.ActivityDeps{
-			Store:   appStore,
-			Storage: storage,
+			Store:          appStore,
+			Storage:        storage,
+			SecretRotation: secretRotationConfig(),
 		},
 	})
 

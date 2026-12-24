@@ -41,6 +41,10 @@ auth:
   # only references it; it never renders it. The worker rotates tokens via
   # JSON Patch against this Secret. Default name: <fullname>-auth.
   existingSecret: ""
+  # Grant the ServiceAccount get+patch on the auth Secret (scoped to it via
+  # resourceNames) so the in-cluster Temporal worker can rotate tokens
+  # (PLAN.md §4.3). Disable for serve-only releases.
+  rotateSecret: true
 
 server:
   port: 8080
