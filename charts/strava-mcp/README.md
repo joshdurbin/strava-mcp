@@ -60,7 +60,7 @@ Background sync runs under Temporal (PLAN.md §4), not in the chart:
 
    ```sh
    kubectl exec deploy/<release>-temporal-worker -- \
-     strava-mcp temporal schedule apply --db-driver=postgres \
+     strava-mcp temporal schedule apply \
      --temporal-address=temporal-frontend.temporal.svc.cluster.local:7233 \
      --auth-secret=strava-mcp-auth
    ```
@@ -72,10 +72,8 @@ Background sync runs under Temporal (PLAN.md §4), not in the chart:
    strava-mcp temporal schedule list
    ```
 
-3. Never let the legacy ticker sync and Temporal schedules run simultaneously
-   (double-writer on the same rows). Cutover order (PLAN.md §6.4): deploy the
-   worker → `schedule apply` → verify the first successful delta sync →
-   disable `sync`/`syncCronJob` (the legacy templates are deleted at cutover).
+3. Background sync runs exclusively under Temporal: the legacy ticker sync
+   (Deployment + CronJob) was deleted at the cutover (PLAN.md §6.4).
 
 ## Values reference
 
@@ -88,8 +86,6 @@ Background sync runs under Temporal (PLAN.md §4), not in the chart:
 | `auth.existingSecret` | `""` (→ `<fullname>-auth`) | Pre-created Strava credentials/token Secret (never rendered). |
 | `auth.rotateSecret` | `true` | Grant get+patch RBAC on the auth Secret. |
 | `server.port` / `server.metricsPort` | `8080` / `9090` | MCP HTTP + Prometheus ports. |
-| `sync.enabled` / `interval` / `tokenRefreshInterval` | `false` / `15m` / `30m` | Legacy ticker sync Deployment (delete at cutover §6.4). |
-| `syncCronJob.enabled` / `schedule` / `concurrencyPolicy` | `false` / `*/15 * * * *` / `Forbid` | Legacy sync CronJob (delete at cutover §6.4). |
 | `temporalWorker.enabled` | `false` | Deploy the Temporal worker. |
 | `temporalWorker.replicaCount` | `1` | Worker replicas. |
 | `temporalWorker.address` | `temporal-frontend.temporal.svc.cluster.local:7233` | Temporal frontend. |
@@ -119,6 +115,5 @@ field on purpose.
 ## Migration Job
 
 `migrations.enabled` renders a pre-install/pre-upgrade Job running
-`strava-mcp migrate up --db-driver=postgres` (goose; idempotent by version
-tracking, safe to re-run). The SQLite→Postgres importer is **not** in this
-chart — it is the manually-run `deploy/sqlite-import-job.yaml`.
+`strava-mcp migrate up` (goose; idempotent by version tracking, safe to
+re-run).

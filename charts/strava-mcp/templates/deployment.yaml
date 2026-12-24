@@ -28,12 +28,8 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - serve
-            - --db-driver=postgres
             - --port={{ .Values.server.port }}
             - --metrics-port={{ .Values.server.metricsPort }}
-          env:
-            - name: STRAVA_MCP_DATABASE_DRIVER
-              value: postgres
           volumeMounts:
             {{- include "strava-mcp.secretVolumeMount" . | nindent 12 }}
           ports:

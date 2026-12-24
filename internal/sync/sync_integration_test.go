@@ -9,14 +9,53 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/joshdurbin/strava-mcp/internal/db"
 	"github.com/joshdurbin/strava-mcp/internal/strava"
+	"github.com/pressly/goose/v3"
 
-	_ "modernc.org/sqlite"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
+
+// openTestDB opens the Postgres test database, applies migrations, and
+// truncates activities so each run starts clean. Skipped unless
+// STRAVA_MCP_TEST_DATABASE_URL is set (see `make test-postgres`).
+func openTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+
+	url := os.Getenv("STRAVA_MCP_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("STRAVA_MCP_TEST_DATABASE_URL not set; skipping Postgres-backed integration test (see make test-postgres)")
+	}
+
+	ctx := context.Background()
+	sqlDB, err := sql.Open("pgx", url)
+	if err != nil {
+		t.Fatalf("failed to open test database: %v", err)
+	}
+
+	// Tests run with the working directory at the package, so the migration
+	// tree is reached relatively (repo root = ../..).
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, os.DirFS(filepath.Join("..", "..", "sql", "postgres", "migrations")))
+	if err != nil {
+		sqlDB.Close()
+		t.Fatalf("failed to create migration provider: %v", err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		sqlDB.Close()
+		t.Fatalf("failed to apply migrations: %v", err)
+	}
+
+	if _, err := sqlDB.ExecContext(ctx, "TRUNCATE activities RESTART IDENTITY CASCADE"); err != nil {
+		sqlDB.Close()
+		t.Fatalf("failed to reset activities: %v", err)
+	}
+
+	return sqlDB
+}
 
 func TestSyncIntegration(t *testing.T) {
 	// Create test activities that the mock server will return
@@ -68,48 +107,9 @@ func TestSyncIntegration(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// Create temporary database
-	tmpFile, err := os.CreateTemp("", "strava_test_*.db")
-	if err != nil {
-		t.Fatalf("failed to create temp file: %v", err)
-	}
-	defer os.Remove(tmpFile.Name())
-	tmpFile.Close()
-
-	// Open database connection
-	sqlDB, err := sql.Open("sqlite", tmpFile.Name())
-	if err != nil {
-		t.Fatalf("failed to open database: %v", err)
-	}
+	// Open the Postgres test database (skipped without the env var).
+	sqlDB := openTestDB(t)
 	defer sqlDB.Close()
-
-	// Run schema
-	schema := `
-		CREATE TABLE IF NOT EXISTS activities (
-			id INTEGER PRIMARY KEY,
-			name TEXT NOT NULL,
-			distance REAL,
-			moving_time INTEGER,
-			elapsed_time INTEGER,
-			total_elevation_gain REAL,
-			type TEXT,
-			sport_type TEXT,
-			start_date DATETIME,
-			start_date_local DATETIME,
-			timezone TEXT,
-			average_speed REAL,
-			max_speed REAL,
-			average_cadence REAL,
-			average_heartrate REAL,
-			max_heartrate REAL,
-			calories REAL,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-	`
-	if _, err := sqlDB.Exec(schema); err != nil {
-		t.Fatalf("failed to create schema: %v", err)
-	}
 
 	// Create queries and client
 	queries := db.New(sqlDB)
@@ -121,8 +121,8 @@ func TestSyncIntegration(t *testing.T) {
 	// Run sync
 	ctx := context.Background()
 	var fetchCalls, saveCalls int
-	err = service.Sync(ctx,
-		func(page, activitiesFetched, totalSoFar int) {
+	err := service.Sync(ctx,
+		func(result strava.FetchResult) {
 			fetchCalls++
 		},
 		func(current, total int, activityName string) {
@@ -134,9 +134,10 @@ func TestSyncIntegration(t *testing.T) {
 		t.Fatalf("sync failed: %v", err)
 	}
 
-	// Verify fetch callback was called
-	if fetchCalls != 1 {
-		t.Errorf("expected 1 fetch callback, got %d", fetchCalls)
+	// Verify fetch callback was called once per page, including the final
+	// empty page (the client fetches until Strava returns no more pages).
+	if fetchCalls != 2 {
+		t.Errorf("expected 2 fetch callbacks (one empty trailing page), got %d", fetchCalls)
 	}
 
 	// Verify save callback was called for each activity

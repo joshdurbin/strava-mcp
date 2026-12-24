@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,74 +17,38 @@ import (
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	"github.com/joshdurbin/strava-mcp/internal/observability"
 	"github.com/joshdurbin/strava-mcp/internal/server"
-	"github.com/joshdurbin/strava-mcp/internal/store"
-	"github.com/joshdurbin/strava-mcp/internal/workers"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
 )
 
+// RuntimeConfig is the resolved CLI/environment configuration shared by all
+// subcommands. Background sync cadence (SyncInterval/TokenRefreshInterval)
+// is only consumed by `temporal schedule apply`; the worker itself is driven
+// entirely by Temporal schedules (PLAN.md §4).
 type RuntimeConfig struct {
-	DBPath               string
-	DBDriver             string
 	DatabaseURL          string
 	MCPPort              int
 	MetricsPort          int
 	SyncInterval         time.Duration
 	TokenRefreshInterval time.Duration
-	NoSync               bool
 	SkipMigrations       bool
 }
 
-func Run(cfg *RuntimeConfig) error {
-	ctx, cancel := signalContext()
-	defer cancel()
-
-	appStore, err := openConfiguredStore(ctx, cfg, true)
-	if err != nil {
-		return err
-	}
-	defer appStore.SQL.Close()
-
-	workers.LogDatabaseStats(ctx, appStore.Queries)
-
-	g, gCtx := errgroup.WithContext(ctx)
-	if !cfg.NoSync {
-		if err := startSyncWorkers(ctx, g, gCtx, appStore.Queries, cfg, true); err != nil {
-			return err
-		}
-	} else {
-		logging.Logger.Info().Msg("running in offline mode (--no-sync), skipping Strava API sync")
-	}
-
-	serverErr := ServeWithStore(ctx, appStore.Queries, cfg)
-
-	if !cfg.NoSync {
-		logging.Logger.Info().Msg("waiting for workers to shut down")
-		if err := g.Wait(); err != nil {
-			logging.Logger.Warn().Err(err).Msg("worker error during shutdown")
-		}
-	}
-
-	return serverErr
-}
-
+// Serve runs the MCP server (HTTP/SSE or stdio) against the configured
+// Postgres database. It never syncs: background work runs under Temporal
+// (PLAN.md §4), so the serve path is read-only and stateless.
 func Serve(cfg *RuntimeConfig) error {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	appStore, err := openConfiguredStore(ctx, cfg, true)
+	sqlDB, err := openDatabase(ctx, cfg, true)
 	if err != nil {
 		return err
 	}
-	defer appStore.SQL.Close()
+	defer sqlDB.Close()
 
-	workers.LogDatabaseStats(ctx, appStore.Queries)
-	return ServeWithStore(ctx, appStore.Queries, cfg)
-}
-
-func ServeWithStore(ctx context.Context, queries *db.Queries, cfg *RuntimeConfig) error {
-	srv := server.New(queries)
+	srv := server.New(db.New(sqlDB))
 	if cfg.MCPPort > 0 {
 		return runHTTPServer(ctx, srv.MCPServer(), cfg.MCPPort, cfg.MetricsPort)
 	}
@@ -91,131 +56,42 @@ func ServeWithStore(ctx context.Context, queries *db.Queries, cfg *RuntimeConfig
 	return srv.Run(ctx)
 }
 
-func Sync(cfg *RuntimeConfig) error {
-	ctx, cancel := signalContext()
-	defer cancel()
-
-	appStore, err := openConfiguredStore(ctx, cfg, true)
-	if err != nil {
-		return err
-	}
-	defer appStore.SQL.Close()
-
-	g, gCtx := errgroup.WithContext(ctx)
-	if err := startSyncWorkers(ctx, g, gCtx, appStore.Queries, cfg, false); err != nil {
-		return err
-	}
-
-	return g.Wait()
-}
-
-func SyncOnce(cfg *RuntimeConfig) error {
-	ctx, cancel := signalContext()
-	defer cancel()
-
-	appStore, err := openConfiguredStore(ctx, cfg, true)
-	if err != nil {
-		return err
-	}
-	defer appStore.SQL.Close()
-
-	storage := auth.NewStorage(appStore.Queries)
-	accessToken, err := ensureAuthenticated(storage)
-	if err != nil {
-		return fmt.Errorf("authentication: %w", err)
-	}
-
-	return workers.SyncOnce(ctx, appStore.Queries, accessToken)
-}
-
 func MigrateUp(cfg *RuntimeConfig) error {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	appStore, err := openConfiguredStore(ctx, cfg, true)
+	sqlDB, err := openDatabase(ctx, cfg, true)
 	if err != nil {
 		return err
 	}
-	return appStore.SQL.Close()
+	return sqlDB.Close()
 }
 
-func startSyncWorkers(ctx context.Context, g *errgroup.Group, gCtx context.Context, queries *db.Queries, cfg *RuntimeConfig, initialSync bool) error {
-	storage := auth.NewStorage(queries)
-	accessToken, err := ensureAuthenticated(storage)
-	if err != nil {
-		return fmt.Errorf("authentication: %w", err)
-	}
-
-	if initialSync {
-		if err := workers.SyncOnce(ctx, queries, accessToken); err != nil {
-			logging.Logger.Warn().Err(err).Msg("initial sync failed")
-		}
-		workers.LogDatabaseStats(ctx, queries)
-	}
-
-	tokenRefresher := workers.NewTokenRefresher(storage, cfg.TokenRefreshInterval)
-	g.Go(func() error {
-		tokenRefresher.Run(gCtx)
-		return nil
-	})
-
-	activitySyncer := workers.NewActivitySyncer(queries, storage, cfg.SyncInterval)
-	g.Go(func() error {
-		activitySyncer.Run(gCtx)
-		return nil
-	})
-
-	zoneSyncer := workers.NewZoneSyncer(queries, storage, cfg.SyncInterval)
-	g.Go(func() error {
-		zoneSyncer.Run(gCtx)
-		return nil
-	})
-
-	return nil
-}
-
-func openConfiguredStore(ctx context.Context, cfg *RuntimeConfig, migrations bool) (*store.Store, error) {
-	driver := envOrDefault("STRAVA_MCP_DATABASE_DRIVER", cfg.DBDriver)
-	if driver == "" {
-		driver = store.DriverSQLite
-	}
-
+// openDatabase resolves the Postgres connection string (projected secret
+// file / STRAVA_MCP_DATABASE_URL first, then the --database-url flag) and
+// opens the pool, optionally running goose migrations. Postgres is the only
+// supported engine (PLAN.md §2); a missing URL fails fast with an actionable
+// message instead of silently opening a local database (§3.1).
+func openDatabase(ctx context.Context, cfg *RuntimeConfig, migrations bool) (*sql.DB, error) {
 	databaseURL := resolveSetting("STRAVA_MCP_DATABASE_URL")
 	if databaseURL == "" {
 		databaseURL = cfg.DatabaseURL
 	}
-	sqlitePath := envOrDefault("STRAVA_MCP_DB_PATH", cfg.DBPath)
-
-	// The production serve/worker paths run on Postgres (the chart passes
-	// --db-driver=postgres plus STRAVA_MCP_DATABASE_URL from the Secret).
-	// Fail fast with an actionable message instead of surfacing a driver
-	// error later, and never fall back to the local SQLite default — a
-	// misconfigured deployment must not silently open an empty local
-	// database (PLAN.md §3.1).
-	if driver == store.DriverPostgres && databaseURL == "" {
-		return nil, fmt.Errorf("--db-driver=postgres requires a Postgres connection string: set --database-url or the STRAVA_MCP_DATABASE_URL environment variable")
-	}
+	migrate := migrations && !cfg.SkipMigrations
 
 	logging.Logger.Info().
-		Str("database_driver", driver).
-		Str("sqlite_path", sqlitePath).
-		Bool("migrations", migrations && !cfg.SkipMigrations).
+		Bool("migrations", migrate).
 		Int("mcp_port", cfg.MCPPort).
 		Int("metrics_port", cfg.MetricsPort).
 		Msg("starting strava-mcp")
 
-	appStore, err := store.Open(ctx, store.Config{
-		Driver:      driver,
-		SQLitePath:  sqlitePath,
-		DatabaseURL: databaseURL,
-		Migrations:  migrations && !cfg.SkipMigrations,
-	})
+	sqlDB, err := db.Open(ctx, databaseURL, migrate)
 	if err != nil {
-		observability.DatabaseOpen.WithLabelValues(driver).Set(0)
+		observability.DatabaseOpen.WithLabelValues("postgres").Set(0)
 		return nil, err
 	}
-	observability.DatabaseOpen.WithLabelValues(driver).Set(1)
-	return appStore, nil
+	observability.DatabaseOpen.WithLabelValues("postgres").Set(1)
+	return sqlDB, nil
 }
 
 func signalContext() (context.Context, context.CancelFunc) {
@@ -241,8 +117,9 @@ func ensureAuthenticated(storage *auth.Storage) (string, error) {
 	log := logging.Logger
 
 	// 1. Environment-provided token set takes precedence and is persisted
-	// to the database so TokenRefresher can rotate it in place. The chart
-	// supplies the full five-key set from the pre-created auth Secret.
+	// to the database so the token-rotation workflow can rotate it in
+	// place. The chart supplies the full five-key set from the pre-created
+	// auth Secret.
 	if envTokens, ok, err := tokensFromSecrets(); err != nil {
 		return "", err
 	} else if ok {

@@ -9,57 +9,58 @@ import (
 	"time"
 
 	"github.com/joshdurbin/strava-mcp/internal/db"
-	_ "modernc.org/sqlite"
+	"github.com/pressly/goose/v3"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// setupTestDB creates a temporary SQLite database for testing
+// setupTestDB opens the Postgres test database, applies migrations, and
+// truncates auth_config so each test starts clean. It is skipped unless
+// STRAVA_MCP_TEST_DATABASE_URL is set (see `make test-postgres`); the
+// queries themselves are exercised against the same canonical Postgres
+// schema the app runs on. Tests must NOT call t.Parallel: they share the
+// one test database and each truncates auth_config.
 func setupTestDB(t *testing.T) (*db.Queries, func()) {
 	t.Helper()
 
-	// Create temp directory for test database
-	tmpDir, err := os.MkdirTemp("", "strava-mcp-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
+	url := os.Getenv("STRAVA_MCP_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("STRAVA_MCP_TEST_DATABASE_URL not set; skipping Postgres-backed storage test (see make test-postgres)")
 	}
 
-	dbPath := filepath.Join(tmpDir, "test.db")
-	sqlDB, err := sql.Open("sqlite", dbPath)
+	ctx := context.Background()
+	sqlDB, err := sql.Open("pgx", url)
 	if err != nil {
-		os.RemoveAll(tmpDir)
-		t.Fatalf("failed to open db: %v", err)
+		t.Fatalf("failed to open test database: %v", err)
 	}
 
-	// Create schema
-	schema := `
-	CREATE TABLE IF NOT EXISTS auth_config (
-		id INTEGER PRIMARY KEY CHECK (id = 1),
-		client_id TEXT NOT NULL,
-		client_secret TEXT NOT NULL,
-		access_token TEXT,
-		refresh_token TEXT,
-		expires_at INTEGER,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-	);
-	`
-	if _, err := sqlDB.Exec(schema); err != nil {
+	// Tests run with the working directory at the package, so the migration
+	// tree is reached relatively (repo root = ../..).
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, os.DirFS(filepath.Join("..", "..", "sql", "postgres", "migrations")))
+	if err != nil {
 		sqlDB.Close()
-		os.RemoveAll(tmpDir)
-		t.Fatalf("failed to create schema: %v", err)
+		t.Fatalf("failed to create migration provider: %v", err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		sqlDB.Close()
+		t.Fatalf("failed to apply migrations: %v", err)
+	}
+
+	if _, err := sqlDB.ExecContext(ctx, "TRUNCATE auth_config"); err != nil {
+		sqlDB.Close()
+		t.Fatalf("failed to reset auth_config: %v", err)
 	}
 
 	queries := db.New(sqlDB)
 
 	cleanup := func() {
 		sqlDB.Close()
-		os.RemoveAll(tmpDir)
 	}
 
 	return queries, cleanup
 }
 
 func TestNewStorage(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -74,7 +75,6 @@ func TestNewStorage(t *testing.T) {
 }
 
 func TestSaveAndLoadClientConfig(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -102,7 +102,6 @@ func TestSaveAndLoadClientConfig(t *testing.T) {
 }
 
 func TestLoadClientConfigNotFound(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -117,7 +116,6 @@ func TestLoadClientConfigNotFound(t *testing.T) {
 }
 
 func TestSaveAndLoadTokens(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -158,7 +156,6 @@ func TestSaveAndLoadTokens(t *testing.T) {
 }
 
 func TestSaveTokensWithoutClientConfig(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -179,7 +176,6 @@ func TestSaveTokensWithoutClientConfig(t *testing.T) {
 }
 
 func TestLoadTokensNotFound(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -194,7 +190,6 @@ func TestLoadTokensNotFound(t *testing.T) {
 }
 
 func TestLoadTokensNoAccessToken(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -215,7 +210,6 @@ func TestLoadTokensNoAccessToken(t *testing.T) {
 }
 
 func TestSaveFullConfig(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -254,7 +248,6 @@ func TestSaveFullConfig(t *testing.T) {
 }
 
 func TestDeleteTokens(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -286,7 +279,6 @@ func TestDeleteTokens(t *testing.T) {
 }
 
 func TestGetAuthConfigDirectly(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -326,7 +318,6 @@ func TestGetAuthConfigDirectly(t *testing.T) {
 }
 
 func TestUpdateTokens(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -372,7 +363,6 @@ func TestUpdateTokens(t *testing.T) {
 }
 
 func TestDeleteAuthConfig(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()
@@ -408,7 +398,6 @@ func TestDeleteAuthConfig(t *testing.T) {
 }
 
 func TestOverwriteConfig(t *testing.T) {
-	t.Parallel()
 
 	queries, cleanup := setupTestDB(t)
 	defer cleanup()

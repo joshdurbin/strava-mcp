@@ -27,10 +27,6 @@ spec:
           args:
             - migrate
             - up
-            - --db-driver=postgres
-          env:
-            - name: STRAVA_MCP_DATABASE_DRIVER
-              value: postgres
           volumeMounts:
             {{- include "strava-mcp.secretVolumeMount" . | nindent 12 }}
           securityContext:

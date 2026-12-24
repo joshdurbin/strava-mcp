@@ -2,6 +2,7 @@ package temporal
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sync"
@@ -10,10 +11,10 @@ import (
 	sdktemporal "go.temporal.io/sdk/temporal"
 
 	"github.com/joshdurbin/strava-mcp/internal/auth"
+	"github.com/joshdurbin/strava-mcp/internal/db"
 	"github.com/joshdurbin/strava-mcp/internal/kube"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	"github.com/joshdurbin/strava-mcp/internal/observability"
-	"github.com/joshdurbin/strava-mcp/internal/store"
 	"github.com/joshdurbin/strava-mcp/internal/strava"
 	syncsvc "github.com/joshdurbin/strava-mcp/internal/sync"
 )
@@ -52,7 +53,10 @@ const tokenAdvisoryLockKey int64 = 0x537472617661 // "Strava"
 
 // ActivityDeps bundles everything the activity implementations need.
 type ActivityDeps struct {
-	Store   *store.Store
+	// Queries runs the sqlc-generated database queries; SQL is the same
+	// pool exposed for the advisory-lock session pinning (§4.3).
+	Queries *db.Queries
+	SQL     *sql.DB
 	Storage *auth.Storage
 
 	// SecretRotation configures the §4.3 Kubernetes auth-Secret rotation.
@@ -108,7 +112,7 @@ func NewActivities(deps ActivityDeps) *Activities {
 // LoadSyncWatermark returns the start date of the most recent activity, or
 // the zero time when the database is empty (which triggers a full sync).
 func (a *Activities) LoadSyncWatermark(ctx context.Context) (time.Time, error) {
-	activities, err := a.deps.Store.Queries.GetRecentActivities(ctx, 1)
+	activities, err := a.deps.Queries.GetRecentActivities(ctx, 1)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("loading sync watermark: %w", err)
 	}
@@ -171,7 +175,7 @@ func (a *Activities) SaveActivities(ctx context.Context, activities []strava.Act
 	saved := 0
 	for _, activity := range activities {
 		params := syncsvc.ConvertActivityToParams(activity)
-		if err := a.deps.Store.Queries.CreateActivity(ctx, params); err != nil {
+		if err := a.deps.Queries.CreateActivity(ctx, params); err != nil {
 			return saved, fmt.Errorf("saving activity %d (%s): %w", activity.ID, activity.Name, err)
 		}
 		saved++
@@ -182,7 +186,7 @@ func (a *Activities) SaveActivities(ctx context.Context, activities []strava.Act
 
 // CountActivitiesWithoutZones reports how many activities still need zone sync.
 func (a *Activities) CountActivitiesWithoutZones(ctx context.Context) (int64, error) {
-	count, err := a.deps.Store.Queries.CountActivitiesWithoutZones(ctx)
+	count, err := a.deps.Queries.CountActivitiesWithoutZones(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("counting activities without zones: %w", err)
 	}
@@ -213,7 +217,7 @@ func (a *Activities) SyncZoneBatch(ctx context.Context, batchSize int) (ZoneBatc
 		return ZoneBatchResult{}, fmt.Errorf("obtaining access token: %w", err)
 	}
 
-	service := syncsvc.NewService(a.deps.Store.Queries, client)
+	service := syncsvc.NewService(a.deps.Queries, client)
 	synced, err := service.SyncZones(ctx, batchSize, nil)
 
 	rateLimit := client.GetRateLimit()
@@ -285,7 +289,7 @@ func classifyAPIError(err error) error {
 func (a *Activities) RefreshTokenIfNeeded(ctx context.Context) (TokenRefreshResult, error) {
 	result := TokenRefreshResult{}
 	var refreshed bool
-	acquired, err := withAdvisoryLock(ctx, a.deps.Store, tokenAdvisoryLockKey, func() error {
+	acquired, err := withAdvisoryLock(ctx, a.deps.SQL, tokenAdvisoryLockKey, func() error {
 		tokens, err := a.deps.Storage.LoadTokens()
 		if err != nil {
 			return fmt.Errorf("loading tokens for refresh check: %w", err)
@@ -457,15 +461,9 @@ func (a *Activities) kubeClient() (*kube.Runtime, error) {
 
 // withAdvisoryLock runs fn while holding a Postgres session advisory lock
 // on a pinned connection (the lock is released on the same connection).
-// It returns whether the lock was actually held while fn ran. SQLite runs
-// are single-process by design, so the lock is skipped there and fn always
-// runs.
-func withAdvisoryLock(ctx context.Context, appStore *store.Store, key int64, fn func() error) (bool, error) {
-	if appStore.Driver != store.DriverPostgres {
-		return true, fn()
-	}
-
-	conn, err := appStore.SQL.Conn(ctx)
+// It returns whether the lock was actually held while fn ran.
+func withAdvisoryLock(ctx context.Context, sqlDB *sql.DB, key int64, fn func() error) (bool, error) {
+	conn, err := sqlDB.Conn(ctx)
 	if err != nil {
 		return false, fmt.Errorf("pinning database connection for advisory lock: %w", err)
 	}

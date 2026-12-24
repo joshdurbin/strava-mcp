@@ -65,29 +65,9 @@
         "resources": { "type": "object" }
       }
     },
-    "sync": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "interval": { "type": "string" },
-        "tokenRefreshInterval": { "type": "string" },
-        "resources": { "type": "object" }
-      }
-    },
-    "syncCronJob": {
-      "type": "object",
-      "description": "Legacy ticker-based sync. Must be deleted at the Temporal cutover (PLAN.md §4/§6).",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": { "type": "boolean" },
-        "schedule": { "type": "string" },
-        "concurrencyPolicy": { "type": "string", "enum": ["Allow", "Forbid", "Replace"] }
-      }
-    },
     "temporalWorker": {
       "type": "object",
-      "description": "Temporal worker Deployment replacing the legacy ticker sync (PLAN.md §4/§5.2). Disabled by default until the cutover (§6.4).",
+      "description": "Temporal worker Deployment running background sync (PLAN.md §4/§5.2). Disabled by default; enable and apply the Temporal schedules to start sync.",
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },

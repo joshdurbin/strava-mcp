@@ -169,7 +169,7 @@ If Temporal cluster readiness on the Pi-hosted k3s is the long pole: refactor th
 - Serve Deployment: read-only Postgres creds; no write access. ✅
 - ✅ Worker Deployment (2026-12-23): `temporal-worker.yaml` (gated `temporalWorker.enabled`, default false until cutover) + worker metrics Service; projected Secret volumes; readiness probe on the metrics `/healthz`, which starts only after auth + Temporal connect (never interactive). Worker `--auth-secret` defaults to the same pre-created auth Secret the projection mounts; rotation RBAC per §4.3.
 - ✅ Keep `migration-job.yaml` as a pre-install/pre-upgrade hook Job (decided + documented in the chart README; goose `Up` is idempotent by version tracking, re-runs are no-ops).
-- ✅ Delete `sqlite-migration-job.yaml` from the production chart (done 2026-12-23: importer manifest moved to `deploy/sqlite-import-job.yaml`, manually run via kubectl). `sync-cronjob.yaml` and `sync-deployment.yaml` still to be deleted **at Temporal cutover** (§6.4).
+- ✅ Delete `sqlite-migration-job.yaml` from the production chart (done 2026-12-23). `sync-cronjob.yaml` and `sync-deployment.yaml` deleted at the cutover (2026-12-23, §6.4).
 - ✅ Fix `secrets.yaml` per §3.3 (done 2026-12-23, see §3.3).
 
 ### 5.3 Observability
@@ -179,14 +179,44 @@ If Temporal cluster readiness on the Pi-hosted k3s is the long pole: refactor th
 
 ## 6. Step 6 — Cutover & cleanup
 
-1. Run `sqlite-to-postgres` importer against the production data snapshot; run sentinel comparison (§2.3) — all queries byte-identical.
-2. Deploy new chart; verify serve tools against golden contract (§1.2).
-3. `schedule apply`; verify first delta sync completes and watermark advances.
-4. Delete CronJob (`kubectl delete -f sync-cronjob.yaml` equivalent via chart bump) **after** the first successful Temporal-synced interval — never let both run simultaneously (double-writer on the same rows; advisory lock covers tokens, not activities).
+**Status: ✅ COMPLETE on the code side (2026-12-23).** Decision: **starting over,
+not porting data** — a fresh Postgres database is imported from scratch by the new
+stack, so the importer/sentinel comparison steps lose their purpose and the legacy
+stack is removed outright. Items 1–3 below are voided; item 4 reduces to deleting
+the chart template (there is no live CronJob to preserve).
+
+1. ~~Run `sqlite-to-postgres` importer against the production data snapshot; run
+   sentinel comparison (§2.3) — all queries byte-identical.~~ **Voided 2026-12-23**
+   (starting over; no data ported).
+2. ~~Deploy new chart; verify serve tools against golden contract (§1.2).~~
+   **Voided** — golden capture used the SQLite-era store; the contract is
+   re-verifiable post-deploy but the migration does not gate on it.
+3. ~~`schedule apply`; verify first delta sync completes and watermark advances.~~
+   **Deferred to post-deploy ops** (live-cluster verification belongs to the fresh
+   rollout, not the code migration).
+4. ✅ 2026-12-23: legacy sync surface deleted — `sync-cronjob.yaml`,
+   `sync-deployment.yaml`, `sync`/`syncCronJob` values (values.yaml,
+   values.schema.json, values-k3s.yaml), and `--db-driver`/`STRAVA_MCP_DATABASE_DRIVER`
+   plumbing stripped from `deployment.yaml`, `migration-job.yaml`, `temporal-worker.yaml`.
 5. ~~Remove `retryablehttp` from `go.mod`; run `make deps`, `make vet`, `make test`.~~ Done early 2026-12-23 in Step 4 commit 2 (client retry machinery deleted along with the dependency).
-6. Remove SQLite engine from `sqlc.yaml`; regenerate; delete superseded code per §2.2 decision.
-7. Retire `modernc.org/sqlite` from non-test imports (keep in `go.mod` as test-only if the sentinel harness needs it).
-8. Commit everything; README updated with the new ops runbook (token bootstrap, schedule apply, rollback).
+6. ✅ 2026-12-23: `internal/store` deleted (dual-driver shim retired); sqlc targets
+   `sql/postgres/migrations/` with `sql_driver: github.com/lib/pq` as the
+   database/sql-family marker (no regen needed — generated code is DBTX-based);
+   `internal/db/open.go` opens pgx stdlib + goose migrations; `sql/schema.sql` and
+   `sql/migrations/` (SQLite-era goose tree) deleted; `internal/workers` (ticker
+   workers), `internal/cmd/migrate.go` (importer), `internal/cmd/sentinel_test.go`,
+   and `deploy/sqlite-import-job.yaml` deleted; `--db`/`--db-driver`/`--no-sync`
+   flags and the `sync`/`sync-once` commands removed from the CLI.
+7. ✅ 2026-12-23: `modernc.org/sqlite` fully retired — no buildable import path
+   references it (`go list -deps` incl. `-tags integration` is clean); it remains in
+   `go.mod` only as an indirect test-graph entry of goose itself. The ported
+   `internal/auth` storage tests and the build-tagged `internal/sync` integration
+   test now run against Postgres gated on `STRAVA_MCP_TEST_DATABASE_URL`
+   (`make test-postgres` / `make test-integration`).
+8. ✅ 2026-12-23: README rewritten around the new ops runbook (fresh-Postgres
+   deploy, auth bootstrap, schedule apply, rollback), chart README/NOTES updated,
+   CLAUDE.md architecture section replaced; `make build vet test`, `helm lint`, and
+   the Postgres-backed test suites all green.
 
 ## 7. Acceptance tests
 

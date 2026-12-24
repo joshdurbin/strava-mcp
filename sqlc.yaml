@@ -13,9 +13,8 @@ sql:
         emit_json_tags: true
         emit_empty_slices: true
         # Query text uses $N placeholders (Postgres syntax). The runtime
-        # drivers are database/sql based on both engines (modernc.org/sqlite
-        # and pgx/v5/stdlib via the internal/store ?-shim, which now passes
-        # $N through unchanged), so codegen targets the database/sql family.
+        # driver is the pgx/v5/stdlib database/sql driver registered by
+        # internal/db.Open, so codegen targets the database/sql family.
         # lib/pq is only the marker that selects that family — it is not a
         # runtime dependency.
         sql_driver: "github.com/lib/pq"

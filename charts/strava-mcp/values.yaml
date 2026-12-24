@@ -51,25 +51,11 @@ server:
   metricsPort: 9090
   resources: {}
 
-sync:
-  # Phase 2 (Temporal-driven sync) is not shipped yet; keep the legacy sync
-  # Deployment off so the first rollout is only the MCP server + migration.
-  enabled: false
-  interval: 15m
-  tokenRefreshInterval: 30m
-  resources: {}
-
-syncCronJob:
-  enabled: false
-  schedule: "*/15 * * * *"
-  concurrencyPolicy: Forbid
-
 temporalWorker:
   # Temporal worker Deployment (PLAN.md §4/§5.2): hosts the delta-sync,
-  # zone-sync, and token-rotation workflows/activities. Disabled by default —
-  # the legacy ticker sync (sync/syncCronJob) runs until the cutover (§6.4).
-  # Cutover order: enable this, run `strava-mcp temporal schedule apply`,
-  # then disable sync/syncCronJob (never let both writers run).
+  # zone-sync, and token-rotation workflows/activities. Disabled by default;
+  # enable it and run `strava-mcp temporal schedule apply` once to start
+  # background sync.
   enabled: false
   replicaCount: 1
   # Temporal frontend address. Default is the in-cluster address of the
@@ -84,10 +70,6 @@ temporalWorker:
 
 migrations:
   enabled: true
-
-# The sqlite-to-postgres importer is intentionally NOT part of this chart
-# (PLAN.md §5.2): it is a one-shot, manually-run Job. See
-# deploy/sqlite-import-job.yaml for the standalone manifest.
 
 service:
   type: ClusterIP

@@ -38,12 +38,8 @@ temporalWorker:
     limits:
       memory: 512Mi
 
-# Legacy ticker sync stays off; Temporal owns background work on k3s.
-sync:
-  enabled: false
-
-syncCronJob:
-  enabled: false
+# Legacy ticker sync is retired (PLAN.md §6): background sync runs
+# exclusively under the Temporal worker enabled above.
 
 metrics:
   serviceMonitor:

@@ -4,19 +4,20 @@ MCP server for querying Strava activities via LLMs. Designed with AI-first princ
 
 ## Features
 
-- Syncs activities from Strava API to SQLite locally or Postgres in Kubernetes
-- Background workers for automatic token refresh and activity sync
+- Activities synced to Postgres (CloudNativePG) by Temporal workflows
+- Background delta sync, zone sync, and token rotation as Temporal schedules
 - 11 intent-based MCP tools with AI-friendly insights
 - HTTP/SSE transport (LM Studio) or stdio (Claude Desktop)
 - Zone data sync (requires Strava Summit subscription)
 - Prometheus metrics and Kubernetes health probes
-- Helm chart for separate server, sync worker, migration, and import jobs
+- Helm chart for server, Temporal worker, and migration Job
 
 ## Requirements
 
 - Go 1.26+
 - Strava API credentials
-- SQLite for local use or Postgres for Kubernetes
+- Postgres (CloudNativePG in cluster; any Postgres 16 locally)
+- Temporal for background sync in cluster (see [charts/strava-mcp](charts/strava-mcp))
 - Strava Summit subscription (optional, for zone data)
 
 ## Setup
@@ -39,10 +40,11 @@ go build -o strava-mcp .
 ### 3. Authenticate (first run)
 
 ```bash
-./strava-mcp auth bootstrap
+STRAVA_MCP_DATABASE_URL='postgres://user:pass@localhost:5432/strava?sslmode=disable' \
+  ./strava-mcp auth bootstrap
 ```
 
-This opens a browser window for Strava OAuth. Credentials and tokens are stored in the SQLite database and refreshed automatically. `auth bootstrap` is the only interactive command — `serve`/`sync` fail fast with an actionable error when no auth state exists. In cluster deployments the token set lives in a pre-created Kubernetes auth Secret instead; `auth bootstrap --kube-secret <name>` can patch the token keys into it via `kubectl`.
+This opens a browser window for Strava OAuth. Credentials and tokens are stored in Postgres. `auth bootstrap` is the only interactive command — `serve`/`temporal worker` fail fast with an actionable error when no auth state exists. In cluster deployments the token set lives in a pre-created Kubernetes auth Secret instead; `auth bootstrap --kube-secret <name>` can patch the token keys into it via `kubectl`.
 
 ## CLI Options
 
@@ -50,25 +52,19 @@ This opens a browser window for Strava OAuth. Credentials and tokens are stored 
 Usage:
   strava-mcp [flags]
   strava-mcp serve [flags]
-  strava-mcp sync [flags]
-  strava-mcp sync-once [flags]
   strava-mcp auth bootstrap [flags]
   strava-mcp migrate up [flags]
-  strava-mcp migrate sqlite-to-postgres [flags]
   strava-mcp temporal worker [flags]
   strava-mcp temporal schedule apply|list|terminate [flags]
 
 Flags:
-      --database-url string          Postgres database URL
-      --db string                    path to SQLite database file (default "strava_activities.db")
-      --db-driver string             database driver: sqlite or postgres (default "sqlite")
+      --database-url string          Postgres database URL (prefer the projected secret file or STRAVA_MCP_DATABASE_URL; the flag is for local development)
   -h, --help                         help for strava-mcp
       --metrics-port int             Prometheus metrics port (0 serves /metrics on MCP port)
-      --no-sync                      run MCP server only without Strava API sync (offline mode)
   -p, --port int                     MCP server port (0 for stdio mode) (default 8080)
       --skip-migrations              skip database migrations on startup
-      --sync-interval duration       interval between activity syncs (default 15m0s)
-      --token-refresh-interval duration   interval between token refresh checks (default 30m0s)
+      --sync-interval duration       activity delta-sync interval consumed by `temporal schedule apply` (default 15m0s)
+      --token-refresh-interval duration   token-refresh interval consumed by `temporal schedule apply` (default 30m0s)
   -v, --verbose count                increase verbosity (-v for debug, -vv for trace with HTTP headers)
 
 Temporal flags (worker + schedule subcommands):
@@ -79,8 +75,9 @@ Temporal flags (worker + schedule subcommands):
 
 ### Temporal background sync
 
-`temporal worker` replaces the legacy in-process ticker workers: it polls a
-Temporal task queue and runs `StravaSyncDelta`, `StravaZoneSync`, and
+The server process is read-only: all background work (activity delta sync, zone
+sync, token rotation) runs under Temporal. `temporal worker` polls a Temporal
+task queue and runs `StravaSyncDelta`, `StravaZoneSync`, and
 `StravaTokenRefresh` workflows. Temporal Schedules (not Kubernetes CronJobs)
 trigger the workflows; `temporal schedule apply` is idempotent and creates or
 updates all three schedules from the `--sync-interval` /
@@ -148,21 +145,21 @@ Configure in Claude Desktop (`claude_desktop_config.json`):
 }
 ```
 
-### Offline Mode
+### Local development without sync
 
-Run without Strava API connectivity (uses existing database):
-```bash
-./strava-mcp --no-sync
-```
+The `serve` path is read-only and stateless — it never calls the Strava API, so
+pointing it at a Postgres database with existing data is already "offline
+mode". Background sync only runs when you deploy a `temporal worker` with
+Temporal schedules applied.
 
 ## Kubernetes
 
-The Kubernetes mode runs the read/query interface and the Strava sync loop as separate processes:
+The Kubernetes deployment separates the read/query interface from the sync loop:
 
 ```text
-strava-mcp serve      # MCP HTTP/SSE server, health probes, metrics
-strava-mcp sync       # token refresh, activity sync, zone sync
-strava-mcp migrate up # one-time schema migration job
+strava-mcp serve         # MCP HTTP/SSE server (read-only), health probes, metrics
+strava-mcp temporal worker   # delta sync, zone sync, token rotation (Temporal-scheduled)
+strava-mcp migrate up    # one-time schema migration job
 ```
 
 Create the required secrets. The auth Secret is **pre-created and deliberately
@@ -198,44 +195,16 @@ helm install strava-mcp charts/strava-mcp
 The chart creates:
 
 - a server Deployment for MCP HTTP/SSE
-- a sync Deployment with one replica
 - a pre-install/pre-upgrade migration Job
 - a Service exposing `http` and `metrics` ports
-- optional Ingress, ServiceMonitor, and sync CronJob
+- optional Ingress and ServiceMonitor
+- optional Temporal worker Deployment (`temporalWorker.enabled`; start it and
+  run `strava-mcp temporal schedule apply` to begin background sync)
 
 The chart never renders Strava credentials or tokens from values; point it at
 the pre-created auth Secret with `auth.existingSecret` (default name
-`strava-mcp-auth`).
-
-To use the sync worker as a CronJob instead of a long-running Deployment:
-
-```bash
-helm upgrade --install strava-mcp charts/strava-mcp \
-  --set syncCronJob.enabled=true
-```
-
-### SQLite to Postgres Import
-
-For a one-time local import:
-
-```bash
-./strava-mcp migrate sqlite-to-postgres \
-  --sqlite-path ./strava_activities.db \
-  --postgres-url "$STRAVA_MCP_DATABASE_URL"
-```
-
-For Kubernetes, the importer is a standalone, manually-run Job manifest (it is
-intentionally **not** part of the chart — PLAN.md §5.2). Edit the placeholders
-(image tag, namespace, Secret name, PVC claim) in `deploy/sqlite-import-job.yaml`,
-then:
-
-```bash
-kubectl apply -f deploy/sqlite-import-job.yaml
-kubectl logs -f job/strava-mcp-sqlite-to-postgres -n strava-mcp
-kubectl delete job strava-mcp-sqlite-to-postgres -n strava-mcp  # when done
-```
-
-The target Postgres must already have the schema applied (chart migration Job).
+`strava-mcp-auth`). The k3s profile at `charts/strava-mcp/values-k3s.yaml`
+enables the worker with Pi-sized resources.
 
 ## Metrics
 
@@ -343,21 +312,26 @@ All tools return structured responses with:
 ## Development
 
 ```bash
-make build      # Build binary
-make test       # Run tests
-make test-cover # Run tests with coverage
-make generate   # Regenerate sqlc code
-make vet        # Run go vet
-make deps       # Tidy dependencies
+make build           # Build binary
+make test            # Run tests
+make test-cover      # Run tests with coverage
+make test-postgres   # Postgres-backed tests (skips without STRAVA_MCP_TEST_DATABASE_URL)
+make test-integration # test-postgres + the build-tagged sync integration suite
+make generate        # Regenerate sqlc code
+make vet             # Run go vet
+make deps            # Tidy dependencies
 ```
 
 ### Database Migrations
 
-Database migrations are managed with [goose](https://github.com/pressly/goose). Migration files are in `sql/migrations/` as SQL files with `-- +goose Up` and `-- +goose Down` annotations.
+Database migrations are managed with [goose](https://github.com/pressly/goose).
+Migration files live in `sql/postgres/migrations/` as SQL files with
+`-- +goose Up` and `-- +goose Down` annotations. Postgres is the only supported
+engine.
 
-SQLite migrations live in `sql/migrations/`. Postgres migrations live in `sql/postgres/migrations/`.
-
-Migrations run automatically on startup unless `--skip-migrations` is set. In Kubernetes the Helm chart also runs `strava-mcp migrate up` as a pre-install/pre-upgrade hook.
+Migrations run automatically on startup unless `--skip-migrations` is set. In
+Kubernetes the Helm chart also runs `strava-mcp migrate up` as a
+pre-install/pre-upgrade hook.
 
 ## License
 

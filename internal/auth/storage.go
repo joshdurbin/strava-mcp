@@ -8,7 +8,7 @@ import (
 	"github.com/joshdurbin/strava-mcp/internal/db"
 )
 
-// Storage handles auth data persistence using SQLite
+// Storage handles auth data persistence in Postgres.
 type Storage struct {
 	queries *db.Queries
 	ctx     context.Context

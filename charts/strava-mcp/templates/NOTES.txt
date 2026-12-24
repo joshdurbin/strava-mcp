@@ -14,9 +14,6 @@ Secrets (PLAN.md §3.2/§3.3):
     Required keys: STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET, STRAVA_ACCESS_TOKEN,
     STRAVA_REFRESH_TOKEN, STRAVA_TOKEN_EXPIRES_AT.
 
-The sqlite-to-postgres importer is not part of this chart; run the standalone
-manifest at deploy/sqlite-import-job.yaml when migrating data.
-
 {{- if .Values.temporalWorker.enabled }}
 
 Temporal worker:
@@ -24,14 +21,14 @@ Temporal worker:
   {{ .Values.temporalWorker.namespace }}, queue {{ .Values.temporalWorker.taskQueue }}).
   Schedules are NOT chart-managed — apply them once with:
     kubectl exec deploy/<release>-temporal-worker -- \
-      strava-mcp temporal schedule apply --db-driver=postgres \
+      strava-mcp temporal schedule apply \
       --temporal-address={{ .Values.temporalWorker.address }} \
       --auth-secret={{ default (printf "%s-auth" (include "strava-mcp.fullname" .)) .Values.auth.existingSecret }}
   Then verify with `strava-mcp temporal schedule list`.
 {{- else }}
 
-Temporal worker: disabled. Background sync must come from sync/syncCronJob
-(legacy) until the cutover (PLAN.md §6.4).
+Temporal worker: disabled. Background sync is not running: enable
+temporalWorker.enabled and apply the schedules (see above) to start it.
 {{- end }}
 
 Metrics are exposed on service port "metrics"{{ if .Values.temporalWorker.enabled }} (server and worker){{ end }}.

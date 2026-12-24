@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/joshdurbin/strava-mcp/internal/auth"
+	"github.com/joshdurbin/strava-mcp/internal/db"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	stravatemprol "github.com/joshdurbin/strava-mcp/internal/temporal"
 	"github.com/spf13/cobra"
@@ -102,13 +103,14 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	appStore, err := openConfiguredStore(ctx, cfg, true)
+	sqlDB, err := openDatabase(ctx, cfg, true)
 	if err != nil {
 		return err
 	}
-	defer appStore.SQL.Close()
+	defer sqlDB.Close()
 
-	storage := auth.NewStorage(appStore.Queries)
+	queries := db.New(sqlDB)
+	storage := auth.NewStorage(queries)
 	if _, err := ensureAuthenticated(storage); err != nil {
 		return fmt.Errorf("authentication: %w", err)
 	}
@@ -123,7 +125,8 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 		Client:    tc,
 		TaskQueue: temporalTaskQueue,
 		Deps: stravatemprol.ActivityDeps{
-			Store:          appStore,
+			Queries:        queries,
+			SQL:            sqlDB,
 			Storage:        storage,
 			SecretRotation: secretRotationConfig(),
 		},

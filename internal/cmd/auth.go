@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/joshdurbin/strava-mcp/internal/auth"
+	"github.com/joshdurbin/strava-mcp/internal/db"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
-	"github.com/joshdurbin/strava-mcp/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -59,23 +59,18 @@ func AuthBootstrap(cfg *RuntimeConfig) error {
 	ctx := context.Background()
 	log := logging.Logger
 
-	driver := envOrDefault("STRAVA_MCP_DATABASE_DRIVER", cfg.DBDriver)
-	if driver == "" {
-		driver = store.DriverSQLite
+	databaseURL := resolveSetting("STRAVA_MCP_DATABASE_URL")
+	if databaseURL == "" {
+		databaseURL = cfg.DatabaseURL
 	}
 
-	st, err := store.Open(ctx, store.Config{
-		Driver:      driver,
-		SQLitePath:  envOrDefault("STRAVA_MCP_DB_PATH", cfg.DBPath),
-		DatabaseURL: envOrDefault("STRAVA_MCP_DATABASE_URL", cfg.DatabaseURL),
-		Migrations:  true,
-	})
+	sqlDB, err := db.Open(ctx, databaseURL, true)
 	if err != nil {
 		return fmt.Errorf("opening database: %w", err)
 	}
-	defer st.SQL.Close()
+	defer sqlDB.Close()
 
-	storage := auth.NewStorage(st.Queries)
+	storage := auth.NewStorage(db.New(sqlDB))
 
 	clientConfig, err := bootstrapClientConfig(storage)
 	if err != nil {
@@ -94,7 +89,6 @@ func AuthBootstrap(cfg *RuntimeConfig) error {
 	}
 
 	log.Info().
-		Str("database_driver", driver).
 		Str("expires_at", time.Unix(tokens.ExpiresAt, 0).Format(time.RFC3339)).
 		Msg("authentication successful; tokens stored")
 	fmt.Printf("\nAuthentication successful! Token expires: %s\n\n", time.Unix(tokens.ExpiresAt, 0).Format(time.RFC1123))

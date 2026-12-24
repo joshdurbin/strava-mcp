@@ -41,7 +41,6 @@ spec:
           args:
             - temporal
             - worker
-            - --db-driver=postgres
             - --temporal-address={{ .Values.temporalWorker.address }}
             - --temporal-namespace={{ .Values.temporalWorker.namespace }}
             - --task-queue={{ .Values.temporalWorker.taskQueue }}
@@ -49,9 +48,6 @@ spec:
             {{- if .Values.temporalWorker.metricsPort }}
             - --metrics-port={{ .Values.temporalWorker.metricsPort }}
             {{- end }}
-          env:
-            - name: STRAVA_MCP_DATABASE_DRIVER
-              value: postgres
           {{- if .Values.temporalWorker.metricsPort }}
           ports:
             - name: metrics
