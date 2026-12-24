@@ -22,6 +22,12 @@ func sqliteToPostgresCmd() *cobra.Command {
 			if sqlitePath == "" {
 				sqlitePath = cfg.DBPath
 			}
+			// Secret-file/env resolution last so the explicit flags win
+			// (PLAN.md §3.2: in-cluster the URL arrives as a projected
+			// secret file, not a CLI flag).
+			if postgresURL == "" {
+				postgresURL = resolveSetting("STRAVA_MCP_DATABASE_URL")
+			}
 			if postgresURL == "" {
 				postgresURL = cfg.DatabaseURL
 			}

@@ -34,11 +34,8 @@ spec:
           env:
             - name: STRAVA_MCP_DATABASE_DRIVER
               value: postgres
-            - name: STRAVA_MCP_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ default (printf "%s-db" (include "strava-mcp.fullname" .)) .Values.postgres.existingSecret }}
-                  key: {{ .Values.postgres.databaseUrlKey }}
+          volumeMounts:
+            {{- include "strava-mcp.secretVolumeMount" . | nindent 12 }}
           ports:
             - name: http
               containerPort: {{ .Values.server.port }}
@@ -56,6 +53,8 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
+      volumes:
+        {{- include "strava-mcp.secretVolume" . | nindent 8 }}
       imagePullSecrets:
         {{- toYaml .Values.imagePullSecrets | nindent 8 }}
       nodeSelector:

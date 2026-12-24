@@ -113,11 +113,11 @@ func AuthBootstrap(cfg *RuntimeConfig) error {
 }
 
 // bootstrapClientConfig resolves Strava API client credentials from the
-// environment, then the database, then prompts. Unlike the serve/worker
-// paths, this command is a workstation dev tool, so interactive prompting
-// is allowed here.
+// environment or projected secret files, then the database, then prompts.
+// Unlike the serve/worker paths, this command is a workstation dev tool,
+// so interactive prompting is allowed here.
 func bootstrapClientConfig(storage *auth.Storage) (*auth.ClientConfig, error) {
-	if cc, err := clientConfigFromEnv(); err == nil {
+	if cc, err := clientConfigFromSecrets(); err == nil {
 		return cc, nil
 	}
 	if cc, err := storage.LoadClientConfig(); err == nil && cc.ClientID != "" && cc.ClientSecret != "" {

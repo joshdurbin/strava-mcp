@@ -42,7 +42,7 @@ func init() {
 	rootCmd.PersistentFlags().CountVarP(&verbosity, "verbose", "v", "increase verbosity (-v for debug, -vv for trace with HTTP headers)")
 	rootCmd.PersistentFlags().StringVar(&dbPath, "db", "strava_activities.db", "path to SQLite database file")
 	rootCmd.PersistentFlags().StringVar(&dbDriver, "db-driver", store.DriverSQLite, "database driver: sqlite or postgres")
-	rootCmd.PersistentFlags().StringVar(&databaseURL, "database-url", "", "Postgres database URL")
+	rootCmd.PersistentFlags().StringVar(&databaseURL, "database-url", "", "Postgres database URL (dev only; in-cluster prefer the projected secret file or STRAVA_MCP_DATABASE_URL)")
 	rootCmd.PersistentFlags().IntVarP(&mcpPort, "port", "p", 8080, "MCP server port (0 for stdio mode)")
 	rootCmd.PersistentFlags().IntVar(&metricsPort, "metrics-port", 0, "Prometheus metrics port (0 serves /metrics on MCP port)")
 	rootCmd.PersistentFlags().DurationVar(&syncInterval, "sync-interval", 15*time.Minute, "interval between activity syncs")

@@ -31,16 +31,12 @@ spec:
               env:
                 - name: STRAVA_MCP_DATABASE_DRIVER
                   value: postgres
-                - name: STRAVA_MCP_DATABASE_URL
-                  valueFrom:
-                    secretKeyRef:
-                      name: {{ default (printf "%s-db" (include "strava-mcp.fullname" .)) .Values.postgres.existingSecret }}
-                      key: {{ .Values.postgres.databaseUrlKey }}
-              envFrom:
-                - secretRef:
-                    name: {{ default (printf "%s-auth" (include "strava-mcp.fullname" .)) .Values.auth.existingSecret }}
+              volumeMounts:
+                {{- include "strava-mcp.secretVolumeMount" . | nindent 16 }}
               securityContext:
                 {{- toYaml .Values.securityContext | nindent 16 }}
               resources:
                 {{- toYaml .Values.sync.resources | nindent 16 }}
+          volumes:
+            {{- include "strava-mcp.secretVolume" . | nindent 12 }}
 {{- end }}

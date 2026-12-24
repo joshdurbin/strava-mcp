@@ -89,10 +89,17 @@ Explicitly reject maintaining both.
 - New `strava-mcp auth bootstrap` (workstation-only): runs the browser OAuth flow, saves tokens+client config to the configured database, and optionally patches the token triple (`STRAVA_ACCESS_TOKEN`/`STRAVA_REFRESH_TOKEN`/`STRAVA_TOKEN_EXPIRES_AT`) into the pre-created auth Secret via `kubectl patch --patch-file` (merge patch leaves client-credential keys untouched; payload written to a 0600 temp file so tokens never appear in process args). Flags: `--kube-secret`, `--kube-namespace`, `--kube-context`.
 - README updated (bootstrap-first-run flow, k8s Secret patch note, flags list).
 
-### 3.2 Secrets as read-only volume files — never env/args
+### 3.2 ~~Secrets as read-only volume files — never env/args~~ — FIXED 2026-12-23
 
 - Mount `DATABASE_URL`, Strava client credentials, and the rotating token set as projected volume files (`readOnly: true`). No env var interpolation, no CLI flags carrying secrets, no secrets in logs.
 - **Token Secret is pre-created and excluded from GitOps.** The worker patches it via JSON Patch (test-and-set on a generation annotation, §4.3). The serve Deployment mounts it read-only.
+
+**Implementation (2026-12-23):**
+- `internal/cmd/secrets.go`: `resolveSetting(key)` reads `STRAVA_MCP_DATABASE_URL`, `STRAVA_CLIENT_ID/SECRET`, and the three token keys from one-file-per-key files under the secrets directory (default `/run/secrets`, override `STRAVA_MCP_SECRETS_DIR`), falling back to the process environment for local dev. Values are trimmed and never logged. Unit-tested; verified end-to-end (`migrate up` connects using the file-provided URL).
+- Chart: new `strava-mcp.secretVolume`/`secretVolumeMount` helpers render a read-only projected volume at `/run/secrets` (db Secret key → `STRAVA_MCP_DATABASE_URL`, auth Secret's five keys → same-named files; both sources `optional: true` so a missing Secret surfaces as a clear app fail-fast, not a stuck pod). Wired into the server Deployment, sync Deployment, sync CronJob, and migration Job; all `secretKeyRef` env injections and the sync `envFrom` removed. `deploy/sqlite-import-job.yaml` switched to the same file projection.
+- `migrate sqlite-to-postgres` now resolves the target URL from flag → secret file → env (previously the env/secret path was never read — the `deploy/` job manifest's URL injection was dead weight; fixed as a side effect).
+- `--database-url` flag kept for dev convenience only; help text says so and the chart never passes it.
+- Still pending: worker-side JSON Patch test-and-set against the token Secret (§4.3, lands with the Temporal token-rotation workflow) and the §3.4 projection-timing poll budget.
 
 ### 3.3 ~~Chart secrets conflict — required fix~~ — FIXED 2026-12-23
 

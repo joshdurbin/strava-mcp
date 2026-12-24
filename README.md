@@ -82,6 +82,15 @@ STRAVA_REFRESH_TOKEN=...
 STRAVA_TOKEN_EXPIRES_AT=...
 ```
 
+Secret settings (`STRAVA_MCP_DATABASE_URL` and the `STRAVA_CLIENT_*` /
+`STRAVA_TOKEN` / `STRAVA_REFRESH_TOKEN` keys) can alternatively be provided
+as read-only files — one file per key, named after the key — under the
+secrets directory (default `/run/secrets`, override with
+`STRAVA_MCP_SECRETS_DIR`). In the cluster the chart mounts the pre-created
+Secrets as a projected volume at exactly that path; environment variables
+take precedence and remain the local-dev path. Secret values are never
+accepted via CLI flags and are never logged.
+
 ## MCP Client Configuration
 
 ### LM Studio (HTTP/SSE)

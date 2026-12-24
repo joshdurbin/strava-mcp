@@ -45,12 +45,10 @@ spec:
           env:
             - name: STRAVA_MCP_DATABASE_DRIVER
               value: postgres
-            - name: STRAVA_MCP_DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: strava-mcp-db # EDIT: Secret holding DATABASE_URL (chart-managed or pre-created)
-                  key: DATABASE_URL
           volumeMounts:
+            - name: strava-secrets
+              mountPath: /run/secrets
+              readOnly: true
             - name: sqlite-data
               mountPath: /data
               readOnly: true
@@ -68,6 +66,17 @@ spec:
               cpu: 500m
               memory: 512Mi
       volumes:
+        # Secret-file delivery per PLAN.md §3.2: the URL lands as
+        # /run/secrets/STRAVA_MCP_DATABASE_URL instead of an env injection.
+        - name: strava-secrets
+          projected:
+            defaultMode: 0400
+            sources:
+              - secret:
+                  name: strava-mcp-db # EDIT: Secret holding DATABASE_URL (chart-managed or pre-created)
+                  items:
+                    - key: DATABASE_URL
+                      path: STRAVA_MCP_DATABASE_URL
         - name: sqlite-data
           persistentVolumeClaim:
             claimName: strava-mcp-sqlite-data # EDIT: PVC containing the SQLite snapshot

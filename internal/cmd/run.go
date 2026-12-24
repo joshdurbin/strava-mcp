@@ -182,7 +182,10 @@ func openConfiguredStore(ctx context.Context, cfg *RuntimeConfig, migrations boo
 		driver = store.DriverSQLite
 	}
 
-	databaseURL := envOrDefault("STRAVA_MCP_DATABASE_URL", cfg.DatabaseURL)
+	databaseURL := resolveSetting("STRAVA_MCP_DATABASE_URL")
+	if databaseURL == "" {
+		databaseURL = cfg.DatabaseURL
+	}
 	sqlitePath := envOrDefault("STRAVA_MCP_DB_PATH", cfg.DBPath)
 
 	// The production serve/worker paths run on Postgres (the chart passes
@@ -242,7 +245,7 @@ func ensureAuthenticated(storage *auth.Storage) (string, error) {
 	// 1. Environment-provided token set takes precedence and is persisted
 	// to the database so TokenRefresher can rotate it in place. The chart
 	// supplies the full five-key set from the pre-created auth Secret.
-	if envTokens, ok, err := tokensFromEnv(); err != nil {
+	if envTokens, ok, err := tokensFromSecrets(); err != nil {
 		return "", err
 	} else if ok {
 		clientConfig, err := loadClientConfig(storage)
@@ -252,7 +255,7 @@ func ensureAuthenticated(storage *auth.Storage) (string, error) {
 		if err := storage.SaveFullConfig(clientConfig.ClientID, clientConfig.ClientSecret, envTokens); err != nil {
 			return "", fmt.Errorf("saving env-provided tokens: %w", err)
 		}
-		log.Info().Msg("using tokens from STRAVA_* environment")
+		log.Info().Msg("using tokens from STRAVA_* secret settings")
 		return envTokens.AccessToken, nil
 	}
 
@@ -271,30 +274,30 @@ func ensureAuthenticated(storage *auth.Storage) (string, error) {
 // loadClientConfig resolves Strava API client credentials from the
 // environment first, then the database.
 func loadClientConfig(storage *auth.Storage) (*auth.ClientConfig, error) {
-	if cc, err := clientConfigFromEnv(); err == nil {
+	if cc, err := clientConfigFromSecrets(); err == nil {
 		return cc, nil
 	}
 	return storage.LoadClientConfig()
 }
 
-func clientConfigFromEnv() (*auth.ClientConfig, error) {
-	clientID := os.Getenv("STRAVA_CLIENT_ID")
-	clientSecret := os.Getenv("STRAVA_CLIENT_SECRET")
+func clientConfigFromSecrets() (*auth.ClientConfig, error) {
+	clientID := resolveSetting("STRAVA_CLIENT_ID")
+	clientSecret := resolveSetting("STRAVA_CLIENT_SECRET")
 	if clientID == "" || clientSecret == "" {
-		return nil, fmt.Errorf("STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET are required")
+		return nil, fmt.Errorf("STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET are required (environment or secret files)")
 	}
 	return &auth.ClientConfig{ClientID: clientID, ClientSecret: clientSecret}, nil
 }
 
-func tokensFromEnv() (*auth.TokenResponse, bool, error) {
-	accessToken := os.Getenv("STRAVA_ACCESS_TOKEN")
-	refreshToken := os.Getenv("STRAVA_REFRESH_TOKEN")
-	expiresAtRaw := os.Getenv("STRAVA_TOKEN_EXPIRES_AT")
+func tokensFromSecrets() (*auth.TokenResponse, bool, error) {
+	accessToken := resolveSetting("STRAVA_ACCESS_TOKEN")
+	refreshToken := resolveSetting("STRAVA_REFRESH_TOKEN")
+	expiresAtRaw := resolveSetting("STRAVA_TOKEN_EXPIRES_AT")
 	if accessToken == "" && refreshToken == "" && expiresAtRaw == "" {
 		return nil, false, nil
 	}
 	if accessToken == "" || refreshToken == "" || expiresAtRaw == "" {
-		return nil, false, fmt.Errorf("STRAVA_ACCESS_TOKEN, STRAVA_REFRESH_TOKEN, and STRAVA_TOKEN_EXPIRES_AT must be set together")
+		return nil, false, fmt.Errorf("STRAVA_ACCESS_TOKEN, STRAVA_REFRESH_TOKEN, and STRAVA_TOKEN_EXPIRES_AT must be set together (environment or secret files)")
 	}
 	expiresAt, err := strconv.ParseInt(expiresAtRaw, 10, 64)
 	if err != nil {
