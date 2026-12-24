@@ -78,10 +78,16 @@ Explicitly reject maintaining both.
 
 ## 3. Step 3 — Config, secrets, and non-interactive startup
 
-### 3.1 No interactive startup
+### 3.1 ~~No interactive startup~~ — FIXED 2026-12-23
 
 - `internal/cmd/run.go`: strip the OAuth browser flow and stdin prompts from the server/worker paths. Auth state must come from a pre-created Secret; if absent, fail fast with a clear error (no prompts, no browser).
 - Keep the local OAuth helper as a separate dev-only command (`auth bootstrap`) run on a workstation, writing the token Secret via `kubectl`/`kubectl patch`.
+
+**Implementation (2026-12-23):**
+- `ensureAuthenticated` is now strictly non-interactive: env-provided `STRAVA_*` tokens (pre-created auth Secret via envFrom) take precedence and are persisted to the database; otherwise stored DB credentials are used; otherwise the process exits with an actionable error naming `auth bootstrap` and the required env vars. `--force-reauth`, `promptForCredentials`, `isNonInteractive`, and the in-band `runOAuthFlow` are deleted.
+- `openConfiguredStore` fails fast when `--db-driver=postgres` has no connection string (`--database-url` / `STRAVA_MCP_DATABASE_URL`), so a misconfigured deployment can never silently fall back to an empty local SQLite file.
+- New `strava-mcp auth bootstrap` (workstation-only): runs the browser OAuth flow, saves tokens+client config to the configured database, and optionally patches the token triple (`STRAVA_ACCESS_TOKEN`/`STRAVA_REFRESH_TOKEN`/`STRAVA_TOKEN_EXPIRES_AT`) into the pre-created auth Secret via `kubectl patch --patch-file` (merge patch leaves client-credential keys untouched; payload written to a 0600 temp file so tokens never appear in process args). Flags: `--kube-secret`, `--kube-namespace`, `--kube-context`.
+- README updated (bootstrap-first-run flow, k8s Secret patch note, flags list).
 
 ### 3.2 Secrets as read-only volume files — never env/args
 

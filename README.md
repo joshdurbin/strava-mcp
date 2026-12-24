@@ -36,13 +36,13 @@ make build
 go build -o strava-mcp .
 ```
 
-### 3. Run
+### 3. Authenticate (first run)
 
 ```bash
-./strava-mcp
+./strava-mcp auth bootstrap
 ```
 
-On first run, you'll be prompted to enter your Strava API credentials and authenticate via browser. Credentials and tokens are stored in the SQLite database and refreshed automatically.
+This opens a browser window for Strava OAuth. Credentials and tokens are stored in the SQLite database and refreshed automatically. `auth bootstrap` is the only interactive command — `serve`/`sync` fail fast with an actionable error when no auth state exists. In cluster deployments the token set lives in a pre-created Kubernetes auth Secret instead; `auth bootstrap --kube-secret <name>` can patch the token keys into it via `kubectl`.
 
 ## CLI Options
 
@@ -52,6 +52,7 @@ Usage:
   strava-mcp serve [flags]
   strava-mcp sync [flags]
   strava-mcp sync-once [flags]
+  strava-mcp auth bootstrap [flags]
   strava-mcp migrate up [flags]
   strava-mcp migrate sqlite-to-postgres [flags]
 
@@ -59,7 +60,6 @@ Flags:
       --database-url string          Postgres database URL
       --db string                    path to SQLite database file (default "strava_activities.db")
       --db-driver string             database driver: sqlite or postgres (default "sqlite")
-      --force-reauth                 force OAuth re-authentication, clearing existing tokens
   -h, --help                         help for strava-mcp
       --metrics-port int             Prometheus metrics port (0 serves /metrics on MCP port)
       --no-sync                      run MCP server only without Strava API sync (offline mode)
@@ -153,6 +153,13 @@ kubectl create secret generic strava-mcp-auth \
   --from-literal=STRAVA_ACCESS_TOKEN='...' \
   --from-literal=STRAVA_REFRESH_TOKEN='...' \
   --from-literal=STRAVA_TOKEN_EXPIRES_AT='...'
+```
+
+The token keys can also be (re)generated from a workstation and patched into
+the same Secret without touching the client-credential keys:
+
+```bash
+./strava-mcp auth bootstrap --kube-secret strava-mcp-auth --kube-namespace strava-mcp
 ```
 
 Install with Helm:

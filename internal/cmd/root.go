@@ -20,7 +20,6 @@ var (
 	syncInterval         time.Duration
 	tokenRefreshInterval time.Duration
 	noSync               bool
-	forceReauth          bool
 	skipMigrations       bool
 )
 
@@ -49,7 +48,6 @@ func init() {
 	rootCmd.PersistentFlags().DurationVar(&syncInterval, "sync-interval", 15*time.Minute, "interval between activity syncs")
 	rootCmd.PersistentFlags().DurationVar(&tokenRefreshInterval, "token-refresh-interval", 30*time.Minute, "interval between token refresh checks")
 	rootCmd.PersistentFlags().BoolVar(&noSync, "no-sync", false, "run MCP server only without Strava API sync")
-	rootCmd.PersistentFlags().BoolVar(&forceReauth, "force-reauth", false, "force OAuth re-authentication, clearing existing tokens")
 	rootCmd.PersistentFlags().BoolVar(&skipMigrations, "skip-migrations", false, "skip database migrations on startup")
 
 	rootCmd.AddCommand(&cobra.Command{
@@ -91,6 +89,13 @@ func init() {
 	})
 	migrateCmd.AddCommand(sqliteToPostgresCmd())
 	rootCmd.AddCommand(migrateCmd)
+
+	authCmd := &cobra.Command{
+		Use:   "auth",
+		Short: "Workstation-only authentication helpers",
+	}
+	authCmd.AddCommand(authBootstrapCmd())
+	rootCmd.AddCommand(authCmd)
 }
 
 func runtimeConfig() *RuntimeConfig {
@@ -103,7 +108,6 @@ func runtimeConfig() *RuntimeConfig {
 		SyncInterval:         syncInterval,
 		TokenRefreshInterval: tokenRefreshInterval,
 		NoSync:               noSync,
-		ForceReauth:          forceReauth,
 		SkipMigrations:       skipMigrations,
 	}
 }

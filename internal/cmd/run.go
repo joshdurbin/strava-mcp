@@ -1,14 +1,12 @@
 package cmd
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -34,7 +32,6 @@ type RuntimeConfig struct {
 	SyncInterval         time.Duration
 	TokenRefreshInterval time.Duration
 	NoSync               bool
-	ForceReauth          bool
 	SkipMigrations       bool
 }
 
@@ -123,7 +120,7 @@ func SyncOnce(cfg *RuntimeConfig) error {
 	defer appStore.SQL.Close()
 
 	storage := auth.NewStorage(appStore.Queries)
-	accessToken, err := ensureAuthenticated(ctx, storage, cfg)
+	accessToken, err := ensureAuthenticated(storage)
 	if err != nil {
 		return fmt.Errorf("authentication: %w", err)
 	}
@@ -144,7 +141,7 @@ func MigrateUp(cfg *RuntimeConfig) error {
 
 func startSyncWorkers(ctx context.Context, g *errgroup.Group, gCtx context.Context, queries *db.Queries, cfg *RuntimeConfig, initialSync bool) error {
 	storage := auth.NewStorage(queries)
-	accessToken, err := ensureAuthenticated(ctx, storage, cfg)
+	accessToken, err := ensureAuthenticated(storage)
 	if err != nil {
 		return fmt.Errorf("authentication: %w", err)
 	}
@@ -188,6 +185,16 @@ func openConfiguredStore(ctx context.Context, cfg *RuntimeConfig, migrations boo
 	databaseURL := envOrDefault("STRAVA_MCP_DATABASE_URL", cfg.DatabaseURL)
 	sqlitePath := envOrDefault("STRAVA_MCP_DB_PATH", cfg.DBPath)
 
+	// The production serve/worker paths run on Postgres (the chart passes
+	// --db-driver=postgres plus STRAVA_MCP_DATABASE_URL from the Secret).
+	// Fail fast with an actionable message instead of surfacing a driver
+	// error later, and never fall back to the local SQLite default — a
+	// misconfigured deployment must not silently open an empty local
+	// database (PLAN.md §3.1).
+	if driver == store.DriverPostgres && databaseURL == "" {
+		return nil, fmt.Errorf("--db-driver=postgres requires a Postgres connection string: set --database-url or the STRAVA_MCP_DATABASE_URL environment variable")
+	}
+
 	logging.Logger.Info().
 		Str("database_driver", driver).
 		Str("sqlite_path", sqlitePath).
@@ -222,53 +229,52 @@ func signalContext() (context.Context, context.CancelFunc) {
 	return ctx, cancel
 }
 
-func ensureAuthenticated(ctx context.Context, storage *auth.Storage, cfg *RuntimeConfig) (string, error) {
+// ensureAuthenticated guarantees a usable Strava token set for the sync
+// workers. The serve/worker paths are strictly non-interactive
+// (PLAN.md §3.1): auth comes from the pre-created STRAVA_* environment
+// (the auth Secret, wired via envFrom) or from the database — populated
+// by the workstation-only `auth bootstrap` command. When neither source
+// yields usable credentials the process fails fast with an actionable
+// error; there is no browser flow and no stdin prompting here.
+func ensureAuthenticated(storage *auth.Storage) (string, error) {
 	log := logging.Logger
 
-	if cfg.ForceReauth {
-		log.Info().Msg("force re-authentication requested, clearing existing credentials and tokens")
-		if err := storage.DeleteTokens(); err != nil {
-			log.Debug().Err(err).Msg("failed to delete existing auth config")
-		}
-	}
-
-	clientConfig, err := storage.LoadClientConfig()
-	if err != nil || cfg.ForceReauth {
-		clientConfig, err = clientConfigFromEnv()
-		if err != nil {
-			clientConfig, err = promptForCredentials()
-			if err != nil {
-				return "", fmt.Errorf("getting credentials: %w", err)
-			}
-		}
-	}
-
+	// 1. Environment-provided token set takes precedence and is persisted
+	// to the database so TokenRefresher can rotate it in place. The chart
+	// supplies the full five-key set from the pre-created auth Secret.
 	if envTokens, ok, err := tokensFromEnv(); err != nil {
 		return "", err
 	} else if ok {
+		clientConfig, err := loadClientConfig(storage)
+		if err != nil {
+			return "", fmt.Errorf("STRAVA_ACCESS_TOKEN/STRAVA_REFRESH_TOKEN/STRAVA_TOKEN_EXPIRES_AT are set but no client credentials are available: %w", err)
+		}
 		if err := storage.SaveFullConfig(clientConfig.ClientID, clientConfig.ClientSecret, envTokens); err != nil {
 			return "", fmt.Errorf("saving env-provided tokens: %w", err)
 		}
+		log.Info().Msg("using tokens from STRAVA_* environment")
 		return envTokens.AccessToken, nil
 	}
 
-	if !cfg.ForceReauth {
-		accessToken, err := storage.GetValidAccessToken()
-		if err == nil {
-			log.Info().Msg("using existing authentication")
-			return accessToken, nil
-		}
-		if strings.Contains(err.Error(), "refreshing token") {
-			log.Warn().Err(err).Msg("token refresh failed, re-authentication required")
-		} else {
-			log.Info().Err(err).Msg("no valid authentication found")
-		}
+	// 2. Existing database credentials (set by `auth bootstrap` or an
+	// earlier env-token boot; GetValidAccessToken refreshes if expired).
+	accessToken, err := storage.GetValidAccessToken()
+	if err == nil {
+		log.Info().Msg("using existing authentication")
+		return accessToken, nil
 	}
+	log.Info().Err(err).Msg("no valid authentication available")
 
-	if isNonInteractive() {
-		return "", fmt.Errorf("not authenticated and no complete STRAVA_* token set was provided")
+	return "", fmt.Errorf("not authenticated: run 'strava-mcp auth bootstrap' on a workstation, or provide STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET, STRAVA_ACCESS_TOKEN, STRAVA_REFRESH_TOKEN and STRAVA_TOKEN_EXPIRES_AT in the environment (the chart wires these from the pre-created auth Secret)")
+}
+
+// loadClientConfig resolves Strava API client credentials from the
+// environment first, then the database.
+func loadClientConfig(storage *auth.Storage) (*auth.ClientConfig, error) {
+	if cc, err := clientConfigFromEnv(); err == nil {
+		return cc, nil
 	}
-	return runOAuthFlow(ctx, storage, clientConfig)
+	return storage.LoadClientConfig()
 }
 
 func clientConfigFromEnv() (*auth.ClientConfig, error) {
@@ -300,68 +306,6 @@ func tokensFromEnv() (*auth.TokenResponse, bool, error) {
 		ExpiresAt:    expiresAt,
 		TokenType:    "Bearer",
 	}, true, nil
-}
-
-func isNonInteractive() bool {
-	info, err := os.Stdin.Stat()
-	return err == nil && (info.Mode()&os.ModeCharDevice) == 0
-}
-
-func promptForCredentials() (*auth.ClientConfig, error) {
-	reader := bufio.NewReader(os.Stdin)
-
-	fmt.Println("\n=== Strava API Credentials Required ===")
-	fmt.Println("Get your API credentials from: https://www.strava.com/settings/api")
-	fmt.Println()
-
-	fmt.Print("Enter your Client ID: ")
-	clientID, err := reader.ReadString('\n')
-	if err != nil {
-		return nil, fmt.Errorf("reading client ID: %w", err)
-	}
-	clientID = strings.TrimSpace(clientID)
-	if clientID == "" {
-		return nil, fmt.Errorf("client ID is required")
-	}
-
-	fmt.Print("Enter your Client Secret: ")
-	clientSecret, err := reader.ReadString('\n')
-	if err != nil {
-		return nil, fmt.Errorf("reading client secret: %w", err)
-	}
-	clientSecret = strings.TrimSpace(clientSecret)
-	if clientSecret == "" {
-		return nil, fmt.Errorf("client secret is required")
-	}
-
-	return &auth.ClientConfig{ClientID: clientID, ClientSecret: clientSecret}, nil
-}
-
-func runOAuthFlow(ctx context.Context, storage *auth.Storage, clientConfig *auth.ClientConfig) (string, error) {
-	log := logging.Logger
-
-	fmt.Println("\n=== Strava Authentication Required ===")
-	fmt.Println("A browser window will open for you to authorize this application.")
-	fmt.Println("Press Enter to continue...")
-
-	reader := bufio.NewReader(os.Stdin)
-	_, _ = reader.ReadString('\n')
-
-	tokens, err := auth.Authenticate(ctx, clientConfig.ClientID, clientConfig.ClientSecret)
-	if err != nil {
-		return "", fmt.Errorf("OAuth flow failed: %w", err)
-	}
-
-	log.Info().
-		Str("expires_at", time.Unix(tokens.ExpiresAt, 0).Format(time.RFC3339)).
-		Msg("OAuth authentication successful")
-
-	if err := storage.SaveFullConfig(clientConfig.ClientID, clientConfig.ClientSecret, tokens); err != nil {
-		return "", fmt.Errorf("saving tokens: %w", err)
-	}
-
-	fmt.Printf("\nAuthentication successful! Token expires: %s\n\n", time.Unix(tokens.ExpiresAt, 0).Format(time.RFC1123))
-	return tokens.AccessToken, nil
 }
 
 func runHTTPServer(ctx context.Context, mcpServer *mcp.Server, port, metricsPort int) error {
