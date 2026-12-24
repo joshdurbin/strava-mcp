@@ -18,7 +18,7 @@ Much of this plan has already started in the working tree (uncommitted, on top o
 | `sqlite-to-postgres` importer (`internal/cmd/migrate.go` + `internal/store`) | ✅ Proven 2026-12-23 | Store decision recorded (§2.2) and the sqlc→postgres port landed (`16f8088`); the importer ran real baseline data (5,506 activities) into Postgres 16 inside the sentinel harness with a row-for-row query diff (§2.3). `internal/store` deleted at Step 6 (§6.6). |
 | `Dockerfile`, `.dockerignore` | ⚠️ Exists | Review against §5 checklist. |
 | `charts/strava-mcp/` (deployment, service, migration-job, sync-deployment, sync-cronjob, ingress, servicemonitor, secrets, serviceaccount, NOTES.txt, _helpers.tpl) | ⚠️ Mostly aligned 2026-12-23 | Secrets-from-values fixed per §3.3; `sqlite-migration-job.yaml` moved out of chart to `deploy/sqlite-import-job.yaml` per §5.2; `values.schema.json` added (rejects plaintext token fields). CronJob(s) still to be deleted at Temporal cutover (§4/§6). |
-| Temporal SDK, workflows, activities, `schedule apply` | ❌ Not started | **Critical path.** Zero temporal references under `internal/`, no SDK in `go.mod`. |
+| Temporal SDK, workflows, activities, `schedule apply` | 🟡 In progress 2026-12-23 | `go.temporal.io/sdk` v1.53.0 landed; `internal/temporal` package (3 workflows, 7 activities, quota deferral types, advisory-lock token rotation, worker + `schedule apply/list/terminate` CLI) implemented and verified live against the k3s Temporal cluster (schedule create/update, workflow runs, activity retry policies). Remaining: §4.2 page-level fetch + `retryablehttp` removal (commit 2), §4.3 JSON-Patch Secret rotation (commit 3). |
 | `retryablehttp`, `modernc.org/sqlite` still direct deps | ❌ Not removed | retryablehttp can only be dropped after Step 4 ships; sqlite only after the importer is finalized and `internal/db` is off the SQLite engine. |
 | `values.schema.json`, chart README, `values-k3s.yaml` | ⚠️ Partial | `values.schema.json` ✅ added. Chart README + `values-k3s.yaml` still missing (§5.2). |
 | Working tree hygiene | ✅ | In-flight work committed as baseline `45f36dd`; step work commits on top of it on `postgres-temporal-migration`. |
@@ -119,17 +119,14 @@ Explicitly reject maintaining both.
 
 ## 4. Step 4 — Temporal (the real critical path)
 
-Nothing exists today: no SDK dep, no workflows, no `schedule apply`. The chart currently schedules sync via `sync-cronjob.yaml` + `sync-deployment.yaml`; those are deleted at cutover (§6).
+**Status: 🟡 IN PROGRESS (2026-12-23).** Commit 1 of 3 landed: `internal/temporal` package + worker + `schedule apply` CLI, verified end-to-end against the live k3s Temporal cluster (namespace `default`; schedules `strava-mcp-sync-delta` / `strava-mcp-zone-sync` / `strava-mcp-token-refresh`, overlap policy SKIP). Commits 2–3 below are still open. The chart currently schedules sync via `sync-cronjob.yaml` + `sync-deployment.yaml`; those are deleted at cutover (§6).
 
 ### 4.1 Components
 
-- Add `go.temporal.io/sdk` (server stays self-hosted; client-only dependency in this repo).
-- **Workflows/activities:**
-  - `SyncDeltaWorkflow` — one interval: fetch delta activities since watermark, upsert (commit page + cursor atomically, advance watermark only after the full interval completes; keep the 48h overlap note to cover Strava's late-upload gap).
-  - `ZoneSyncWorkflow` — batched zone sync that spans multiple 15-min windows and pauses as the daily limit approaches.
-  - `TokenRefreshWorkflow` (or activity inside the worker loop) — advisory lock, JSON Patch rotation with test on generation annotation.
-- **Schedules (not CronJobs):** `schedule apply` cobra command creates/updates Temporal Schedules with typed workflows. Helm/README document the one-time apply; nothing in-cluster recreates them via GitOps drift.
-- **Temporal-owned retries:** delete the client retry loop (`retryablehttp`) and hand-rolled backoff in `internal/strava/client.go`. Use Temporal retry policies (non-retryable on 4xx except 429; retryable on 5xx/network with exponential backoff). `retryablehttp` is removed from `go.mod` only here.
+- ✅ Add `go.temporal.io/sdk` v1.53.0 (client-only). Note: v1.53 has **no root package** — import `go.temporal.io/sdk/{client,worker,workflow,temporal}` subpackages. Overlap enum is `enums/v1.SCHEDULE_OVERLAP_POLICY_SKIP`; not-found checks use `errors.As(err, &*serviceerror.NotFound)`.
+- ✅ `SyncDeltaWorkflow` / `ZoneSyncWorkflow` / `TokenRefreshWorkflow` with explicit names + typed activity retry policies (5 attempts, exponential backoff, non-retryable `StravaPremiumRequired`). Watermark derived from committed rows (advances only as pages commit; 48h overlap kept); zone workflow mirrors legacy batch loop (batch 25, break on short batch, 500ms inter-batch pause, stop at daily limit, sticky premium flag). Quota waits are `workflow.Sleep` on typed deferred results, never activity retries.
+- ✅ Schedules via `strava-mcp temporal schedule apply|list|terminate` (idempotent Describe→Update / create-on-NotFound); nothing in-cluster recreates them.
+- ⬜ Temporal-owned retries: `retryablehttp` + hand-rolled backoff still in `internal/strava/client.go` (commit 2). Activities currently keep client-internal retry for parity; workflow-level retry policies layered on top. Remove `retryablehttp` from `go.mod` only there.
 
 ### 4.2 Quota state machine (best-specified part of the original plan — keep verbatim)
 
@@ -142,9 +139,11 @@ Strava limits: 100 req / 15-min window (windows reset at :00/:15/:30/:45), 1000/
 
 ### 4.3 Token rotation flow
 
+**Status: partial.** ✅ Step 2 shipped: `RefreshTokenIfNeeded` activity takes a Postgres session advisory lock on a pinned connection (single rotator; skipped on single-process SQLite) and refreshes/stores tokens in the DB. ⬜ Steps 1/4/5 (projected-Secret generation read, JSON Patch with test predicate, projected-file wait) need the k8s client decision (`client-go` not yet in `go.mod`).
+
 1. Read current token file (projected Secret) + generation annotation.
-2. Acquire Postgres advisory lock (single rotator).
-3. Refresh with Strava.
+2. ✅ Acquire Postgres advisory lock (single rotator).
+3. Refresh with Strava. ✅ (DB storage today; Secret JSON Patch pending)
 4. `kubectl`-free in-cluster path: JSON Patch the Secret with a test predicate on the generation annotation; if the test fails, re-read and retry once, then defer.
 5. Wait for the projected file to reflect the new generation (budget per §3.4) before resuming sync — **never resume the sync writer with stale tokens.**
 

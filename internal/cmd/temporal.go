@@ -1,0 +1,236 @@
+package cmd
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/joshdurbin/strava-mcp/internal/auth"
+	"github.com/joshdurbin/strava-mcp/internal/logging"
+	"github.com/joshdurbin/strava-mcp/internal/strava"
+	stravatemprol "github.com/joshdurbin/strava-mcp/internal/temporal"
+	"github.com/spf13/cobra"
+)
+
+var (
+	temporalAddress   string
+	temporalNamespace string
+	temporalTaskQueue string
+)
+
+func temporalCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "temporal",
+		Short: "Temporal-based background sync (worker, schedules)",
+		Long: `Runs and manages the Temporal workflows that replace the in-process
+ticker workers: delta activity sync, batched zone sync, and token rotation.`,
+	}
+
+	workerCmd := &cobra.Command{
+		Use:   "worker",
+		Short: "Run the Temporal worker hosting Strava sync workflows and activities",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return TemporalWorker(runtimeConfig())
+		},
+	}
+	addTemporalFlags(workerCmd)
+
+	scheduleCmd := &cobra.Command{
+		Use:   "schedule",
+		Short: "Manage Temporal schedules for the Strava sync workflows",
+	}
+
+	applyCmd := &cobra.Command{
+		Use:   "apply",
+		Short: "Create or update the managed Strava sync schedules (idempotent)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return TemporalScheduleApply(runtimeConfig())
+		},
+	}
+	addTemporalFlags(applyCmd)
+
+	listCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List schedules in the namespace",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return TemporalScheduleList()
+		},
+	}
+	addTemporalFlags(listCmd)
+
+	terminateCmd := &cobra.Command{
+		Use:   "terminate",
+		Short: "Delete managed schedules (all by default, or specific IDs)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return TemporalScheduleTerminate(args)
+		},
+	}
+	addTemporalFlags(terminateCmd)
+
+	scheduleCmd.AddCommand(applyCmd, listCmd, terminateCmd)
+	cmd.AddCommand(workerCmd, scheduleCmd)
+	return cmd
+}
+
+func addTemporalFlags(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&temporalAddress, "temporal-address", envOrDefault("TEMPORAL_ADDRESS", "localhost:7233"), "Temporal frontend address (host:port)")
+	cmd.Flags().StringVar(&temporalNamespace, "temporal-namespace", envOrDefault("TEMPORAL_NAMESPACE", "default"), "Temporal namespace")
+	cmd.Flags().StringVar(&temporalTaskQueue, "task-queue", "strava-mcp", "Temporal task queue for workflows and activities")
+}
+
+func temporalClientConfig() stravatemprol.ClientConfig {
+	return stravatemprol.ClientConfig{
+		Address:   temporalAddress,
+		Namespace: temporalNamespace,
+	}
+}
+
+// TemporalWorker runs a worker that polls the task queue for the sync
+// workflows and their activities.
+func TemporalWorker(cfg *RuntimeConfig) error {
+	ctx, cancel := signalContext()
+	defer cancel()
+
+	appStore, err := openConfiguredStore(ctx, cfg, true)
+	if err != nil {
+		return err
+	}
+	defer appStore.SQL.Close()
+
+	storage := auth.NewStorage(appStore.Queries)
+	if _, err := ensureAuthenticated(storage); err != nil {
+		return fmt.Errorf("authentication: %w", err)
+	}
+
+	tc, err := stravatemprol.Connect(temporalClientConfig())
+	if err != nil {
+		return fmt.Errorf("connecting to Temporal at %s: %w", temporalAddress, err)
+	}
+	defer tc.Close()
+
+	w := stravatemprol.NewWorker(stravatemprol.WorkerConfig{
+		Client:    tc,
+		TaskQueue: temporalTaskQueue,
+		Deps: stravatemprol.ActivityDeps{
+			Store:   appStore,
+			Storage: storage,
+			Retry:   strava.DefaultRetryConfig(),
+		},
+	})
+
+	logging.Logger.Info().
+		Str("address", temporalAddress).
+		Str("namespace", temporalNamespace).
+		Str("task_queue", temporalTaskQueue).
+		Msg("temporal worker started")
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- w.Run(nil) }()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		logging.Logger.Info().Msg("shutting down temporal worker")
+		w.Stop()
+		return <-errCh
+	}
+}
+
+// TemporalScheduleApply creates or updates the three managed schedules so
+// their intervals track the --sync-interval / --token-refresh-interval flags.
+func TemporalScheduleApply(cfg *RuntimeConfig) error {
+	ctx, cancel := signalContext()
+	defer cancel()
+
+	tc, err := stravatemprol.Connect(temporalClientConfig())
+	if err != nil {
+		return fmt.Errorf("connecting to Temporal at %s: %w", temporalAddress, err)
+	}
+	defer tc.Close()
+
+	for _, sc := range stravatemprol.ManagedSchedules(temporalTaskQueue, cfg.SyncInterval, cfg.TokenRefreshInterval) {
+		created, err := stravatemprol.EnsureSchedule(ctx, tc, sc)
+		if err != nil {
+			return err
+		}
+		if created {
+			logging.Logger.Info().
+				Str("schedule", sc.ID).
+				Str("workflow", sc.WorkflowName).
+				Dur("interval", sc.Interval).
+				Msg("schedule created")
+		} else {
+			logging.Logger.Info().
+				Str("schedule", sc.ID).
+				Str("workflow", sc.WorkflowName).
+				Dur("interval", sc.Interval).
+				Msg("schedule updated")
+		}
+	}
+	return nil
+}
+
+// TemporalScheduleList prints the schedules in the namespace.
+func TemporalScheduleList() error {
+	ctx, cancel := signalContext()
+	defer cancel()
+
+	tc, err := stravatemprol.Connect(temporalClientConfig())
+	if err != nil {
+		return fmt.Errorf("connecting to Temporal at %s: %w", temporalAddress, err)
+	}
+	defer tc.Close()
+
+	summaries, err := stravatemprol.ListSchedules(ctx, tc)
+	if err != nil {
+		return err
+	}
+	if len(summaries) == 0 {
+		fmt.Println("no schedules found")
+		return nil
+	}
+	for _, s := range summaries {
+		next := "-"
+		if len(s.NextActionTimes) > 0 {
+			next = s.NextActionTimes[0].Format(time.RFC3339)
+		}
+		status := "active"
+		if s.Paused {
+			status = "paused"
+		}
+		fmt.Printf("%-28s %-24s %-8s next=%s\n", s.ID, s.WorkflowType, status, next)
+		if s.Note != "" {
+			fmt.Printf("%-28s note: %s\n", "", s.Note)
+		}
+	}
+	return nil
+}
+
+// TemporalScheduleTerminate deletes schedules: the given IDs, or all managed
+// schedules when no arguments are supplied.
+func TemporalScheduleTerminate(args []string) error {
+	ctx, cancel := signalContext()
+	defer cancel()
+
+	tc, err := stravatemprol.Connect(temporalClientConfig())
+	if err != nil {
+		return fmt.Errorf("connecting to Temporal at %s: %w", temporalAddress, err)
+	}
+	defer tc.Close()
+
+	ids := args
+	if len(ids) == 0 {
+		ids = []string{
+			stravatemprol.ScheduleSyncDelta,
+			stravatemprol.ScheduleZoneSync,
+			stravatemprol.ScheduleTokenRefresh,
+		}
+	}
+	for _, id := range ids {
+		if err := stravatemprol.TerminateSchedule(ctx, tc, id); err != nil {
+			return err
+		}
+		logging.Logger.Info().Str("schedule", id).Msg("schedule terminated")
+	}
+	return nil
+}

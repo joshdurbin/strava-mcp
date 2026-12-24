@@ -55,6 +55,8 @@ Usage:
   strava-mcp auth bootstrap [flags]
   strava-mcp migrate up [flags]
   strava-mcp migrate sqlite-to-postgres [flags]
+  strava-mcp temporal worker [flags]
+  strava-mcp temporal schedule apply|list|terminate [flags]
 
 Flags:
       --database-url string          Postgres database URL
@@ -68,19 +70,35 @@ Flags:
       --sync-interval duration       interval between activity syncs (default 15m0s)
       --token-refresh-interval duration   interval between token refresh checks (default 30m0s)
   -v, --verbose count                increase verbosity (-v for debug, -vv for trace with HTTP headers)
+
+Temporal flags (worker + schedule subcommands):
+      --temporal-address string      Temporal frontend address (default "localhost:7233", env TEMPORAL_ADDRESS)
+      --temporal-namespace string    Temporal namespace (default "default", env TEMPORAL_NAMESPACE)
+      --task-queue string            Temporal task queue (default "strava-mcp")
 ```
 
-Environment variables:
+### Temporal background sync
+
+`temporal worker` replaces the legacy in-process ticker workers: it polls a
+Temporal task queue and runs `StravaSyncDelta`, `StravaZoneSync`, and
+`StravaTokenRefresh` workflows. Temporal Schedules (not Kubernetes CronJobs)
+trigger the workflows; `temporal schedule apply` is idempotent and creates or
+updates all three schedules from the `--sync-interval` /
+`--token-refresh-interval` flags:
 
 ```bash
-STRAVA_MCP_DATABASE_DRIVER=postgres
-STRAVA_MCP_DATABASE_URL=postgres://user:pass@postgres:5432/strava?sslmode=disable
-STRAVA_CLIENT_ID=...
-STRAVA_CLIENT_SECRET=...
-STRAVA_ACCESS_TOKEN=...
-STRAVA_REFRESH_TOKEN=...
-STRAVA_TOKEN_EXPIRES_AT=...
+# one-time (and safe on every deploy): create/update the schedules
+strava-mcp temporal schedule apply
+
+# run the worker (one Deployment replica per task queue consumer)
+strava-mcp temporal worker
 ```
+
+Quota handling follows a deferred-result state machine: on rate-limit
+approach the activity returns *which* budget is exhausted and *when* it
+resets; the workflow sleeps exactly until the window reset instead of
+blocking in place, stops the day's work at the daily limit, and resumes after
+the UTC midnight reset.
 
 Secret settings (`STRAVA_MCP_DATABASE_URL` and the `STRAVA_CLIENT_*` /
 `STRAVA_TOKEN` / `STRAVA_REFRESH_TOKEN` keys) can alternatively be provided

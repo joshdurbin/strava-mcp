@@ -404,6 +404,13 @@ func (c *Client) updateRateLimit(resp *http.Response) RateLimitInfo {
 // ProgressCallback is called after each page is fetched
 type ProgressCallback func(result FetchResult)
 
+// FetchActivitiesPage fetches a single page of activities (1-based page
+// number; afterEpoch=0 applies no time filter). Exposed so Temporal
+// workflows can drive paging themselves and commit per page (PLAN.md §4.1).
+func (c *Client) FetchActivitiesPage(ctx context.Context, page int, afterEpoch int64) ([]Activity, RateLimitInfo, error) {
+	return c.fetchActivitiesPage(ctx, page, afterEpoch)
+}
+
 // FetchAllActivities fetches all activities from the authenticated user's account
 func (c *Client) FetchAllActivities(ctx context.Context, progress ProgressCallback) ([]Activity, error) {
 	var allActivities []Activity

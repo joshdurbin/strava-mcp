@@ -90,6 +90,8 @@ func init() {
 	migrateCmd.AddCommand(sqliteToPostgresCmd())
 	rootCmd.AddCommand(migrateCmd)
 
+	rootCmd.AddCommand(temporalCmd())
+
 	authCmd := &cobra.Command{
 		Use:   "auth",
 		Short: "Workstation-only authentication helpers",
