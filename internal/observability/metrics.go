@@ -52,6 +52,11 @@ var (
 		Help: "Total Strava token refresh attempts.",
 	}, []string{"status"})
 
+	SecretRotations = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "strava_mcp_secret_rotations_total",
+		Help: "Total auth Secret rotation outcomes (patched = Secret current, pending = deferred re-run, error = failed).",
+	}, []string{"status"})
+
 	LastSuccessfulSync = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "strava_mcp_last_successful_sync_timestamp_seconds",
 		Help: "Unix timestamp of the last successful sync.",

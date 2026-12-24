@@ -1,0 +1,51 @@
+# k3s-on-Pi deployment profile (PLAN.md §5.2).
+#
+#   helm upgrade --install strava-mcp charts/strava-mcp \
+#     -f charts/strava-mcp/values-k3s.yaml
+#
+# The image is multi-arch (linux/arm64 + linux/amd64 via buildx), so no
+# architecture-specific values are needed. The chart uses no PersistentVolume-
+# Claims; only the pre-created Postgres and Temporal releases matter.
+#
+# Prerequisites (out-of-band, see the chart README):
+#   - Postgres reachable and the strava-mcp-db (or existingSecret) Secret
+#     created, or postgres.databaseUrl set here.
+#   - The strava-mcp-auth Secret pre-created (client credentials + token set).
+#   - The Temporal release in namespace "temporal" with the frontend Service
+#     reachable at the default address below.
+
+replicaCount: 1
+
+server:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+temporalWorker:
+  enabled: true
+  replicaCount: 1
+  address: "temporal-frontend.temporal.svc.cluster.local:7233"
+  namespace: default
+  taskQueue: strava-mcp
+  metricsPort: 9090
+  resources:
+    requests:
+      cpu: 50m
+      memory: 96Mi
+    limits:
+      memory: 512Mi
+
+# Legacy ticker sync stays off; Temporal owns background work on k3s.
+sync:
+  enabled: false
+
+syncCronJob:
+  enabled: false
+
+metrics:
+  serviceMonitor:
+    # Enable when the Pi k3s cluster has the prometheus-operator CRDs.
+    enabled: false

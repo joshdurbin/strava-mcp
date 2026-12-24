@@ -1,0 +1,88 @@
+{{- /*
+Temporal worker (PLAN.md §4/§5.2): runs the workflows and activities that
+replace the legacy ticker workers (delta sync, zone sync, token rotation).
+Disabled by default; enable at the cutover (§6.4) and run
+`strava-mcp temporal schedule apply` once — schedules are not chart-managed.
+
+Secrets (PLAN.md §3.2): the worker reads the projected Secret files under
+/run/secrets. It is the only workload with write access to the auth Secret
+(get+patch Role in secret-rotator-rbac.yaml, gated on auth.rotateSecret);
+--auth-secret must name the same pre-created Secret the projection mounts.
+*/ -}}
+{{- if .Values.temporalWorker.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "strava-mcp.fullname" . }}-temporal-worker
+  labels:
+    {{- include "strava-mcp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal-worker
+spec:
+  replicas: {{ .Values.temporalWorker.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "strava-mcp.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: temporal-worker
+  template:
+    metadata:
+      labels:
+        {{- include "strava-mcp.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: temporal-worker
+      annotations:
+        {{- toYaml .Values.podAnnotations | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "strava-mcp.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: temporal-worker
+          image: {{ include "strava-mcp.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - temporal
+            - worker
+            - --db-driver=postgres
+            - --temporal-address={{ .Values.temporalWorker.address }}
+            - --temporal-namespace={{ .Values.temporalWorker.namespace }}
+            - --task-queue={{ .Values.temporalWorker.taskQueue }}
+            - --auth-secret={{ default (printf "%s-auth" (include "strava-mcp.fullname" .)) .Values.auth.existingSecret }}
+            {{- if .Values.temporalWorker.metricsPort }}
+            - --metrics-port={{ .Values.temporalWorker.metricsPort }}
+            {{- end }}
+          env:
+            - name: STRAVA_MCP_DATABASE_DRIVER
+              value: postgres
+          {{- if .Values.temporalWorker.metricsPort }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.temporalWorker.metricsPort }}
+          # Non-interactive probes: the metrics/health server starts only
+          # after the worker has authenticated and connected to Temporal
+          # (PLAN.md §5.2), so readiness never depends on a TTY or the
+          # Strava API being reachable at startup.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+          {{- end }}
+          volumeMounts:
+            {{- include "strava-mcp.secretVolumeMount" . | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.temporalWorker.resources | nindent 12 }}
+      volumes:
+        {{- include "strava-mcp.secretVolume" . | nindent 8 }}
+      imagePullSecrets:
+        {{- toYaml .Values.imagePullSecrets | nindent 8 }}
+      nodeSelector:
+        {{- toYaml .Values.nodeSelector | nindent 8 }}
+      affinity:
+        {{- toYaml .Values.affinity | nindent 8 }}
+      tolerations:
+        {{- toYaml .Values.tolerations | nindent 8 }}
+{{- end }}

@@ -64,6 +64,24 @@ syncCronJob:
   schedule: "*/15 * * * *"
   concurrencyPolicy: Forbid
 
+temporalWorker:
+  # Temporal worker Deployment (PLAN.md §4/§5.2): hosts the delta-sync,
+  # zone-sync, and token-rotation workflows/activities. Disabled by default —
+  # the legacy ticker sync (sync/syncCronJob) runs until the cutover (§6.4).
+  # Cutover order: enable this, run `strava-mcp temporal schedule apply`,
+  # then disable sync/syncCronJob (never let both writers run).
+  enabled: false
+  replicaCount: 1
+  # Temporal frontend address. Default is the in-cluster address of the
+  # k3s Temporal release (namespace temporal).
+  address: "temporal-frontend.temporal.svc.cluster.local:7233"
+  namespace: default
+  taskQueue: strava-mcp
+  # /metrics + /healthz port; the worker probes and the worker Service depend
+  # on it. 0 disables both (local development only).
+  metricsPort: 9090
+  resources: {}
+
 migrations:
   enabled: true
 

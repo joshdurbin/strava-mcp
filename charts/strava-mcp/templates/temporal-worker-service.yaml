@@ -1,0 +1,23 @@
+{{- /*
+Worker metrics Service (PLAN.md §5.3). Carries the selectorLabels the
+ServiceMonitor selects on, so one ServiceMonitor covers both the server and
+worker endpoints via their "metrics" ports.
+*/ -}}
+{{- if and .Values.temporalWorker.enabled .Values.temporalWorker.metricsPort }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "strava-mcp.fullname" . }}-worker
+  labels:
+    {{- include "strava-mcp.labels" . | nindent 4 }}
+    {{- include "strava-mcp.selectorLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: metrics
+      port: {{ .Values.temporalWorker.metricsPort }}
+      targetPort: metrics
+  selector:
+    {{- include "strava-mcp.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal-worker
+{{- end }}

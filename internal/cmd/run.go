@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -369,6 +370,38 @@ func runHTTPServer(ctx context.Context, mcpServer *mcp.Server, port, metricsPort
 	})
 
 	return g.Wait()
+}
+
+// startMetricsServer serves /metrics and /healthz on port and returns a
+// shutdown func. The listener is created synchronously so a bind failure
+// fails startup fast. Used by the Temporal worker (PLAN.md §5.3); the serve
+// path keeps its own errgroup-managed metrics server in runHTTPServer.
+func startMetricsServer(port int) (func(), error) {
+	if port <= 0 {
+		return func() {}, nil
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", observability.InstrumentHandler("metrics", promhttp.Handler()))
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok\n"))
+	})
+
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return nil, fmt.Errorf("listening on metrics port %d: %w", port, err)
+	}
+	srv := &http.Server{Handler: mux}
+	go func() {
+		logging.Logger.Info().Int("port", port).Msg("metrics HTTP server started")
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			logging.Logger.Error().Err(err).Msg("metrics HTTP server stopped")
+		}
+	}()
+	return func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}, nil
 }
 
 func envOrDefault(name, fallback string) string {

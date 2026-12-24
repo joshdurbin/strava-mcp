@@ -20,7 +20,7 @@ Much of this plan has already started in the working tree (uncommitted, on top o
 | `charts/strava-mcp/` (deployment, service, migration-job, sync-deployment, sync-cronjob, ingress, servicemonitor, secrets, serviceaccount, NOTES.txt, _helpers.tpl) | ⚠️ Mostly aligned 2026-12-23 | Secrets-from-values fixed per §3.3; `sqlite-migration-job.yaml` moved out of chart to `deploy/sqlite-import-job.yaml` per §5.2; `values.schema.json` added (rejects plaintext token fields). CronJob(s) still to be deleted at Temporal cutover (§4/§6). |
 | Temporal SDK, workflows, activities, `schedule apply` | 🟡 In progress 2026-12-23 | `go.temporal.io/sdk` v1.53.0 landed; `internal/temporal` package (3 workflows, 7 activities, quota deferral types, advisory-lock token rotation, worker + `schedule apply/list/terminate` CLI) implemented and verified live against the k3s Temporal cluster (schedule create/update, workflow runs, activity retry policies). Temporal-owned retries landed (`retryablehttp` deleted from the client; 429s are typed deferrals; permanent 4xx are non-retryable ApplicationErrors). §4.3 JSON-Patch Secret rotation landed (commit 3): `internal/kube` minimal in-cluster client, generation-annotated test-and-set patch, projection wait, secret-rotator RBAC in the chart. |
 | `retryablehttp`, `modernc.org/sqlite` still direct deps | 🟡 retryablehttp removed 2026-12-23 | `retryablehttp` dropped from `go.mod`/`go.sum` (Step 4 commit 2 — client now single-attempt; Temporal retry policies own transient retries). sqlite only after `internal/db` is off the SQLite engine; retained test-only for the `%W` sentinel sweep. |
-| `values.schema.json`, chart README, `values-k3s.yaml` | ⚠️ Partial | `values.schema.json` ✅ added. Chart README + `values-k3s.yaml` still missing (§5.2). |
+| `values.schema.json`, chart README, `values-k3s.yaml` | ✅ Done 2026-12-23 | All three landed (§5.2): schema enforces types and rejects plaintext token fields; README covers values reference + Secret runbook + `schedule apply` + cutover order; `values-k3s.yaml` is the Pi profile (multi-arch image, worker enabled, legacy sync off). |
 | Working tree hygiene | ✅ | In-flight work committed as baseline `45f36dd`; step work commits on top of it on `postgres-temporal-migration`. |
 
 ---
@@ -159,25 +159,23 @@ If Temporal cluster readiness on the Pi-hosted k3s is the long pole: refactor th
 
 ### 5.1 Dockerfile (review existing)
 
-- Multi-stage, `CGO_ENABLED=0`, ARM64 + amd64 buildx, non-root USER, distroless or alpine base.
-- Entrypoint selects role: `serve` (MCP, read-only DB creds) vs `worker` (Temporal client + writer creds). One image, two Deployments.
-- After Step 4: `modernc.org/sqlite` must not be reachable from the production binary paths (importer is a separate one-shot; if it shares the binary, that's acceptable — it only runs as a Job — but verify no server/worker code path opens SQLite).
+**Status: ✅ Reviewed 2026-12-23.** Multi-stage, `CGO_ENABLED=0`, distroless `static-debian12:nonroot`, non-root USER, single binary with role subcommands (`serve` / `sync` / `temporal worker` / `migrate`) — one image, separate Deployments. `WORKDIR /` + `COPY sql /sql` is required: goose loads migrations via repo-relative `os.DirFS`. Multi-arch added to CI (`docker.yml`: qemu + `platforms: linux/amd64,linux/arm64`). Remaining: `modernc.org/sqlite` un-retirement from the production path is Step 6 (§6.7); the importer shares the image but only ever runs as the standalone Job — acceptable per plan.
 
 ### 5.2 Chart completion
 
 - ✅ Add `values.schema.json` (added 2026-12-23: enforces types/required fields; `additionalProperties: false` and a token-field-free `auth` block reject plaintext credentials/tokens).
-- Add chart README (values reference, pre-created-Secret runbook, `schedule apply` instructions).
-- Add `values-k3s.yaml` profile: ARM64, resource requests/limits sized for Pi k3s, single-replica serve + worker, local-path/default StorageClass assumptions.
-- Serve Deployment: read-only Postgres creds; no write access.
-- Worker Deployment: Temporal + Strava + writer creds; projected Secret volumes; readiness probe that doesn't depend on interactive startup.
-- Keep `migration-job.yaml` (Goose `up` via `internal/cmd/migrate.go` or a goose entrypoint) as a pre-install/pre-upgrade hook or standalone Job — decide and document; it must be idempotent and safe to re-run. (Goose `Up` is idempotent by version tracking; re-runs are no-ops.)
+- ✅ Add chart README (added 2026-12-23: values reference, pre-created-Secret runbook, `schedule apply` instructions, cutover order).
+- ✅ Add `values-k3s.yaml` profile (added 2026-12-23: Pi-sized resources, single-replica serve + worker, in-cluster Temporal frontend address, legacy sync off; image is multi-arch so no arch values).
+- Serve Deployment: read-only Postgres creds; no write access. ✅
+- ✅ Worker Deployment (2026-12-23): `temporal-worker.yaml` (gated `temporalWorker.enabled`, default false until cutover) + worker metrics Service; projected Secret volumes; readiness probe on the metrics `/healthz`, which starts only after auth + Temporal connect (never interactive). Worker `--auth-secret` defaults to the same pre-created auth Secret the projection mounts; rotation RBAC per §4.3.
+- ✅ Keep `migration-job.yaml` as a pre-install/pre-upgrade hook Job (decided + documented in the chart README; goose `Up` is idempotent by version tracking, re-runs are no-ops).
 - ✅ Delete `sqlite-migration-job.yaml` from the production chart (done 2026-12-23: importer manifest moved to `deploy/sqlite-import-job.yaml`, manually run via kubectl). `sync-cronjob.yaml` and `sync-deployment.yaml` still to be deleted **at Temporal cutover** (§6.4).
 - ✅ Fix `secrets.yaml` per §3.3 (done 2026-12-23, see §3.3).
 
 ### 5.3 Observability
 
-- `prometheus/client_golang` already vendored: expose `/metrics` on serve and worker (sync lag, watermark age, quota usage, token rotation success/deferral counts, Temporal workflow failure counters via SDK metrics).
-- Keep `servicemonitor.yaml`; add worker metrics port + ServiceMonitor coverage.
+- ✅ 2026-12-23: worker serves `/metrics` + `/healthz` on `temporalWorker.metricsPort` (started after Temporal connect so readiness is meaningful); added `strava_mcp_secret_rotations_total{status=patched|pending|error}` for §4.3 rotation outcomes; existing counters cover sync runs/lag (`last_successful_sync_timestamp_seconds`), quota deferrals surface as Temporal workflow state; Temporal SDK metrics report workflow/activity failure counts.
+- ✅ Keep `servicemonitor.yaml`; worker metrics Service carries the selectorLabels the ServiceMonitor selects on, so one ServiceMonitor covers server + worker endpoints via their `metrics` ports (2026-12-23).
 
 ## 6. Step 6 — Cutover & cleanup
 

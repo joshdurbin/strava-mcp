@@ -1,0 +1,124 @@
+# strava-mcp Helm chart
+
+Deploys the Strava MCP server and (optionally) the Temporal worker that runs
+background sync. Designed around the secrets policy in PLAN.md §3.2/§3.3:
+
+- **The chart never renders Strava credentials or tokens.** They live in a
+  pre-created Secret that is deliberately excluded from GitOps/Helm; the chart
+  only references it and the worker rotates tokens against it.
+- `DATABASE_URL` is static and non-rotating, so it *may* stay chart-managed
+  (`postgres.databaseUrl`) or be kept out of GitOps entirely
+  (`postgres.existingSecret`).
+
+## Install
+
+```sh
+# Prerequisite: the auth Secret exists (see runbook below).
+helm upgrade --install strava-mcp charts/strava-mcp \
+  --set postgres.databaseUrl="postgres://user:pass@host:5432/strava_mcp?sslmode=disable" \
+  --set image.tag=v0.1.0
+```
+
+For the Pi k3s cluster use the bundled profile:
+
+```sh
+helm upgrade --install strava-mcp charts/strava-mcp -f charts/strava-mcp/values-k3s.yaml
+```
+
+## Pre-created auth Secret (runbook)
+
+Create it out-of-band — never commit it:
+
+```sh
+kubectl create secret generic strava-mcp-auth \
+  --from-literal=STRAVA_CLIENT_ID=... \
+  --from-literal=STRAVA_CLIENT_SECRET=... \
+  --from-literal=STRAVA_ACCESS_TOKEN=... \
+  --from-literal=STRAVA_REFRESH_TOKEN=... \
+  --from-literal=STRAVA_TOKEN_EXPIRES_AT=...
+```
+
+- All five keys are required; the chart projects them one-file-per-key at
+  `/run/secrets/<KEY>` and the binary reads them via `resolveSetting`.
+- Reference a different name with `auth.existingSecret`.
+- Initial tokens: run `strava-mcp auth bootstrap` on a workstation (writes the
+  triple via `kubectl patch`), or paste manually. Afterwards the Temporal
+  worker's token-rotation activity (PLAN.md §4.3) keeps the Secret current:
+  it test-and-sets on the `strava-mcp/token-generation` annotation and waits
+  for the projected files before resuming.
+- `auth.rotateSecret` (default `true`) grants the ServiceAccount
+  `get`+`patch` on that one Secret (`resourceNames`-scoped Role). Disable for
+  serve-only releases.
+
+## Temporal worker & schedules
+
+Background sync runs under Temporal (PLAN.md §4), not in the chart:
+
+1. Set `temporalWorker.enabled=true` (and check `temporalWorker.address` —
+   the default is the in-cluster k3s Temporal frontend).
+2. Apply the managed schedules **once** (idempotent; create-or-update):
+
+   ```sh
+   kubectl exec deploy/<release>-temporal-worker -- \
+     strava-mcp temporal schedule apply --db-driver=postgres \
+     --temporal-address=temporal-frontend.temporal.svc.cluster.local:7233 \
+     --auth-secret=strava-mcp-auth
+   ```
+
+   Or from any host with frontend access:
+
+   ```sh
+   strava-mcp temporal schedule apply --temporal-address=...
+   strava-mcp temporal schedule list
+   ```
+
+3. Never let the legacy ticker sync and Temporal schedules run simultaneously
+   (double-writer on the same rows). Cutover order (PLAN.md §6.4): deploy the
+   worker → `schedule apply` → verify the first successful delta sync →
+   disable `sync`/`syncCronJob` (the legacy templates are deleted at cutover).
+
+## Values reference
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `replicaCount` | `1` | Server replicas. |
+| `image.repository` / `image.tag` / `image.pullPolicy` | ghcr repo / chart appVersion / `IfNotPresent` | Image (multi-arch amd64+arm64). |
+| `serviceAccount.create` / `.name` / `.annotations` | `true` / `""` / `{}` | ServiceAccount (binds the secret-rotator Role). |
+| `postgres.existingSecret` / `databaseUrlKey` / `databaseUrl` | `""` / `DATABASE_URL` / `""` | Chart-managed DB URL, or reference a pre-created Secret. |
+| `auth.existingSecret` | `""` (→ `<fullname>-auth`) | Pre-created Strava credentials/token Secret (never rendered). |
+| `auth.rotateSecret` | `true` | Grant get+patch RBAC on the auth Secret. |
+| `server.port` / `server.metricsPort` | `8080` / `9090` | MCP HTTP + Prometheus ports. |
+| `sync.enabled` / `interval` / `tokenRefreshInterval` | `false` / `15m` / `30m` | Legacy ticker sync Deployment (delete at cutover §6.4). |
+| `syncCronJob.enabled` / `schedule` / `concurrencyPolicy` | `false` / `*/15 * * * *` / `Forbid` | Legacy sync CronJob (delete at cutover §6.4). |
+| `temporalWorker.enabled` | `false` | Deploy the Temporal worker. |
+| `temporalWorker.replicaCount` | `1` | Worker replicas. |
+| `temporalWorker.address` | `temporal-frontend.temporal.svc.cluster.local:7233` | Temporal frontend. |
+| `temporalWorker.namespace` / `taskQueue` | `default` / `strava-mcp` | Temporal namespace / task queue. |
+| `temporalWorker.metricsPort` | `9090` | Worker /metrics + /healthz port (probes + Service depend on it; `0` disables, local dev only). |
+| `temporalWorker.resources` | `{}` | Worker resource requests/limits. |
+| `migrations.enabled` | `true` | Goose `up` as a pre-install/pre-upgrade hook Job (idempotent by version tracking). |
+| `service.type` / `service.port` | `ClusterIP` / `80` | Server Service. |
+| `ingress.*` | disabled | Ingress for the MCP HTTP endpoint. |
+| `metrics.serviceMonitor.enabled` / `interval` / `labels` | `false` / `30s` / `{}` | ServiceMonitor covering server **and** worker metrics endpoints. |
+| `nodeSelector` / `tolerations` / `affinity` | `{}` / `[]` / `[]` | Scheduling. |
+
+`values.schema.json` rejects unknown keys and any plaintext token/credential
+field on purpose.
+
+## Metrics
+
+- Server: `/metrics` + `/healthz` + `/readyz` on `server.metricsPort`.
+- Worker: `/metrics` + `/healthz` on `temporalWorker.metricsPort` (started
+  after Temporal connect, so readiness is meaningful).
+- Key worker counters: `strava_mcp_sync_runs_total`,
+  `strava_mcp_activities_saved_total`, `strava_mcp_zone_sync_batches_total`,
+  `strava_mcp_token_refresh_total`, `strava_mcp_secret_rotations_total`
+  (`patched`/`pending`/`error`), `strava_mcp_last_successful_sync_timestamp_seconds`.
+  Temporal SDK metrics additionally report workflow/activity failure counts.
+
+## Migration Job
+
+`migrations.enabled` renders a pre-install/pre-upgrade Job running
+`strava-mcp migrate up --db-driver=postgres` (goose; idempotent by version
+tracking, safe to re-run). The SQLite→Postgres importer is **not** in this
+chart — it is the manually-run `deploy/sqlite-import-job.yaml`.

@@ -85,6 +85,20 @@
         "concurrencyPolicy": { "type": "string", "enum": ["Allow", "Forbid", "Replace"] }
       }
     },
+    "temporalWorker": {
+      "type": "object",
+      "description": "Temporal worker Deployment replacing the legacy ticker sync (PLAN.md §4/§5.2). Disabled by default until the cutover (§6.4).",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicaCount": { "type": "integer", "minimum": 1 },
+        "address": { "type": "string", "minLength": 1 },
+        "namespace": { "type": "string" },
+        "taskQueue": { "type": "string" },
+        "metricsPort": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "resources": { "type": "object" }
+      }
+    },
     "migrations": {
       "type": "object",
       "additionalProperties": false,

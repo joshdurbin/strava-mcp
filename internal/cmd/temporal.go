@@ -129,6 +129,15 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 		},
 	})
 
+	// Start the metrics/health server after auth + Temporal connect succeed,
+	// so readiness reflects a worker that can actually take tasks (PLAN.md
+	// §5.2/§5.3). Port 0 disables it (local development).
+	shutdownMetrics, err := startMetricsServer(cfg.MetricsPort)
+	if err != nil {
+		return err
+	}
+	defer shutdownMetrics()
+
 	logging.Logger.Info().
 		Str("address", temporalAddress).
 		Str("namespace", temporalNamespace).

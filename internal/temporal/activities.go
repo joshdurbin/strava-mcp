@@ -342,6 +342,14 @@ func (a *Activities) RefreshTokenIfNeeded(ctx context.Context) (TokenRefreshResu
 		return result, fmt.Errorf("loading tokens for Secret reconciliation: %w", err)
 	}
 	patched, pending, err := a.rotateSecret(ctx, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt)
+	status := "patched"
+	switch {
+	case err != nil:
+		status = "error"
+	case pending != nil:
+		status = "pending"
+	}
+	observability.SecretRotations.WithLabelValues(status).Inc()
 	if err != nil {
 		return result, err
 	}

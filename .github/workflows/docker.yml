@@ -33,9 +33,12 @@ jobs:
             type=ref,event=branch
             type=ref,event=tag
             type=sha
+      - uses: docker/setup-qemu-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
+          # Multi-arch per PLAN.md §5.1: the Pi k3s nodes are arm64.
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
