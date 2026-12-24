@@ -98,19 +98,17 @@ func (t *TokenRefresher) checkAndRefresh() {
 
 // ActivitySyncer periodically syncs activities from Strava
 type ActivitySyncer struct {
-	queries     *db.Queries
-	storage     *auth.Storage
-	interval    time.Duration
-	retryConfig strava.RetryConfig
+	queries  *db.Queries
+	storage  *auth.Storage
+	interval time.Duration
 }
 
 // NewActivitySyncer creates a new activity sync worker
-func NewActivitySyncer(queries *db.Queries, storage *auth.Storage, interval time.Duration, retryConfig strava.RetryConfig) *ActivitySyncer {
+func NewActivitySyncer(queries *db.Queries, storage *auth.Storage, interval time.Duration) *ActivitySyncer {
 	return &ActivitySyncer{
-		queries:     queries,
-		storage:     storage,
-		interval:    interval,
-		retryConfig: retryConfig,
+		queries:  queries,
+		storage:  storage,
+		interval: interval,
 	}
 }
 
@@ -157,8 +155,8 @@ func (a *ActivitySyncer) syncActivities(ctx context.Context) {
 		return
 	}
 
-	// Create Strava client with retry config
-	client := strava.NewClientWithRetryConfig(accessToken, a.retryConfig)
+	// Create Strava client (retries and quota waits are owned by the caller)
+	client := strava.NewClient(accessToken)
 
 	// Wait for rate limits before starting (in case we're approaching limits from previous sync)
 	if err := client.WaitForRateLimit(ctx); err != nil {
@@ -178,8 +176,8 @@ func (a *ActivitySyncer) syncActivities(ctx context.Context) {
 	progressCallback := func(result strava.FetchResult) {
 		rl := result.RateLimit
 		logEvent := log.Debug()
-		// Upgrade to Info level if retrying or rate limited
-		if result.IsRetrying || rl.IsRateLimited {
+		// Upgrade to Info level if rate limited
+		if rl.IsRateLimited {
 			logEvent = log.Info()
 		}
 		logEvent.
@@ -188,7 +186,6 @@ func (a *ActivitySyncer) syncActivities(ctx context.Context) {
 			Int("total_fetched", result.TotalFetched).
 			Str("15min_usage", fmt.Sprintf("%d/%d", rl.Usage15Min, rl.Limit15Min)).
 			Str("daily_usage", fmt.Sprintf("%d/%d", rl.UsageDaily, rl.LimitDaily)).
-			Bool("is_retrying", result.IsRetrying).
 			Bool("rate_limited", rl.IsRateLimited).
 			Msg("activity sync progress")
 	}
@@ -281,7 +278,7 @@ func (a *ActivitySyncer) getLatestActivityDate(ctx context.Context) (time.Time, 
 }
 
 // SyncOnce performs a single sync (used for initial sync on startup)
-func SyncOnce(ctx context.Context, queries *db.Queries, accessToken string, retryConfig strava.RetryConfig) error {
+func SyncOnce(ctx context.Context, queries *db.Queries, accessToken string) error {
 	log := logging.Logger
 	start := time.Now()
 	status := "success"
@@ -294,7 +291,7 @@ func SyncOnce(ctx context.Context, queries *db.Queries, accessToken string, retr
 	}()
 	log.Info().Msg("performing initial sync")
 
-	client := strava.NewClientWithRetryConfig(accessToken, retryConfig)
+	client := strava.NewClient(accessToken)
 
 	// Get the latest activity date for delta sync
 	var latestDate time.Time
@@ -364,17 +361,15 @@ type ZoneSyncer struct {
 	interval        time.Duration
 	batchSize       int
 	premiumRequired bool // Set to true if we detect premium is required
-	retryConfig     strava.RetryConfig
 }
 
 // NewZoneSyncer creates a new zone sync worker
-func NewZoneSyncer(queries *db.Queries, storage *auth.Storage, interval time.Duration, retryConfig strava.RetryConfig) *ZoneSyncer {
+func NewZoneSyncer(queries *db.Queries, storage *auth.Storage, interval time.Duration) *ZoneSyncer {
 	return &ZoneSyncer{
-		queries:     queries,
-		storage:     storage,
-		interval:    interval,
-		batchSize:   25, // Sync 25 activities per batch, but run multiple batches based on rate limit headroom
-		retryConfig: retryConfig,
+		queries:   queries,
+		storage:   storage,
+		interval:  interval,
+		batchSize: 25, // Sync 25 activities per batch, but run multiple batches based on rate limit headroom
 	}
 }
 
@@ -448,8 +443,9 @@ func (z *ZoneSyncer) syncZonesContinuously(ctx context.Context) {
 		return
 	}
 
-	// Create Strava client with retry config and sync service
-	client := strava.NewClientWithRetryConfig(accessToken, z.retryConfig)
+	// Create Strava client and sync service (retries and quota waits are
+	// owned by this worker loop via WaitForRateLimit)
+	client := strava.NewClient(accessToken)
 	syncService := syncsvc.NewService(z.queries, client)
 
 	totalSynced := 0

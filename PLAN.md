@@ -18,8 +18,8 @@ Much of this plan has already started in the working tree (uncommitted, on top o
 | `sqlite-to-postgres` importer (`internal/cmd/migrate.go` + `internal/store`) | ✅ Proven 2026-12-23 | Store decision recorded (§2.2) and the sqlc→postgres port landed (`16f8088`); the importer ran real baseline data (5,506 activities) into Postgres 16 inside the sentinel harness with a row-for-row query diff (§2.3). `internal/store` deleted at Step 6 (§6.6). |
 | `Dockerfile`, `.dockerignore` | ⚠️ Exists | Review against §5 checklist. |
 | `charts/strava-mcp/` (deployment, service, migration-job, sync-deployment, sync-cronjob, ingress, servicemonitor, secrets, serviceaccount, NOTES.txt, _helpers.tpl) | ⚠️ Mostly aligned 2026-12-23 | Secrets-from-values fixed per §3.3; `sqlite-migration-job.yaml` moved out of chart to `deploy/sqlite-import-job.yaml` per §5.2; `values.schema.json` added (rejects plaintext token fields). CronJob(s) still to be deleted at Temporal cutover (§4/§6). |
-| Temporal SDK, workflows, activities, `schedule apply` | 🟡 In progress 2026-12-23 | `go.temporal.io/sdk` v1.53.0 landed; `internal/temporal` package (3 workflows, 7 activities, quota deferral types, advisory-lock token rotation, worker + `schedule apply/list/terminate` CLI) implemented and verified live against the k3s Temporal cluster (schedule create/update, workflow runs, activity retry policies). Remaining: §4.2 page-level fetch + `retryablehttp` removal (commit 2), §4.3 JSON-Patch Secret rotation (commit 3). |
-| `retryablehttp`, `modernc.org/sqlite` still direct deps | ❌ Not removed | retryablehttp can only be dropped after Step 4 ships; sqlite only after the importer is finalized and `internal/db` is off the SQLite engine. |
+| Temporal SDK, workflows, activities, `schedule apply` | 🟡 In progress 2026-12-23 | `go.temporal.io/sdk` v1.53.0 landed; `internal/temporal` package (3 workflows, 7 activities, quota deferral types, advisory-lock token rotation, worker + `schedule apply/list/terminate` CLI) implemented and verified live against the k3s Temporal cluster (schedule create/update, workflow runs, activity retry policies). Temporal-owned retries landed (`retryablehttp` deleted from the client; 429s are typed deferrals; permanent 4xx are non-retryable ApplicationErrors). Remaining: §4.3 JSON-Patch Secret rotation (commit 3). |
+| `retryablehttp`, `modernc.org/sqlite` still direct deps | 🟡 retryablehttp removed 2026-12-23 | `retryablehttp` dropped from `go.mod`/`go.sum` (Step 4 commit 2 — client now single-attempt; Temporal retry policies own transient retries). sqlite only after `internal/db` is off the SQLite engine; retained test-only for the `%W` sentinel sweep. |
 | `values.schema.json`, chart README, `values-k3s.yaml` | ⚠️ Partial | `values.schema.json` ✅ added. Chart README + `values-k3s.yaml` still missing (§5.2). |
 | Working tree hygiene | ✅ | In-flight work committed as baseline `45f36dd`; step work commits on top of it on `postgres-temporal-migration`. |
 
@@ -119,16 +119,18 @@ Explicitly reject maintaining both.
 
 ## 4. Step 4 — Temporal (the real critical path)
 
-**Status: 🟡 IN PROGRESS (2026-12-23).** Commit 1 of 3 landed: `internal/temporal` package + worker + `schedule apply` CLI, verified end-to-end against the live k3s Temporal cluster (namespace `default`; schedules `strava-mcp-sync-delta` / `strava-mcp-zone-sync` / `strava-mcp-token-refresh`, overlap policy SKIP). Commits 2–3 below are still open. The chart currently schedules sync via `sync-cronjob.yaml` + `sync-deployment.yaml`; those are deleted at cutover (§6).
+**Status: 🟡 IN PROGRESS (2026-12-23).** Commits 1–2 of 3 landed: `internal/temporal` package + worker + `schedule apply` CLI verified end-to-end against the live k3s Temporal cluster (namespace `default`; schedules `strava-mcp-sync-delta` / `strava-mcp-zone-sync` / `strava-mcp-token-refresh`, overlap policy SKIP), and client-side retry machinery removed in favour of Temporal retry policies + typed quota deferrals. Commit 3 (§4.3 Secret JSON-Patch rotation) is still open. The chart currently schedules sync via `sync-cronjob.yaml` + `sync-deployment.yaml`; those are deleted at cutover (§6).
 
 ### 4.1 Components
 
 - ✅ Add `go.temporal.io/sdk` v1.53.0 (client-only). Note: v1.53 has **no root package** — import `go.temporal.io/sdk/{client,worker,workflow,temporal}` subpackages. Overlap enum is `enums/v1.SCHEDULE_OVERLAP_POLICY_SKIP`; not-found checks use `errors.As(err, &*serviceerror.NotFound)`.
 - ✅ `SyncDeltaWorkflow` / `ZoneSyncWorkflow` / `TokenRefreshWorkflow` with explicit names + typed activity retry policies (5 attempts, exponential backoff, non-retryable `StravaPremiumRequired`). Watermark derived from committed rows (advances only as pages commit; 48h overlap kept); zone workflow mirrors legacy batch loop (batch 25, break on short batch, 500ms inter-batch pause, stop at daily limit, sticky premium flag). Quota waits are `workflow.Sleep` on typed deferred results, never activity retries.
 - ✅ Schedules via `strava-mcp temporal schedule apply|list|terminate` (idempotent Describe→Update / create-on-NotFound); nothing in-cluster recreates them.
-- ⬜ Temporal-owned retries: `retryablehttp` + hand-rolled backoff still in `internal/strava/client.go` (commit 2). Activities currently keep client-internal retry for parity; workflow-level retry policies layered on top. Remove `retryablehttp` from `go.mod` only there.
+- ✅ Temporal-owned retries (2026-12-23, commit 2): `retryablehttp` + hand-rolled backoff deleted from `internal/strava/client.go` — the client now performs exactly one request per call, updates rate-limit state on every response, and surfaces 429s as the typed `ErrRateLimited`. `FetchActivityPage`/`SyncZoneBatch` convert quota exhaustion into typed deferrals (success payload) and permanent 4xx (except 429/402) into non-retryable `StravaClientError` ApplicationErrors; 5xx/network errors retry under the workflow retry policies (5 attempts, exponential backoff, `NonRetryableErrorTypes: StravaPremiumRequired + StravaClientError`). `retryablehttp` removed from `go.mod`/`go.sum`. Legacy in-process workers keep working via `WaitForRateLimit` (blocking, pre-fetch) and their existing 429 wait-and-continue loops.
 
 ### 4.2 Quota state machine (best-specified part of the original plan — keep verbatim)
+
+**Status: ✅ implemented (2026-12-23).** `parseRateLimitHeaders` runs on every response (`Client.do`), 429s become typed `RateLimitDeferral` success payloads that the workflow sleeps on (`workflow.Sleep` until the exact window reset), all four budgets are tracked per response (`Activities.lastRateLimit` snapshot with proactive pre-request checks), and daily-limit deferrals stop the day's work until the next UTC midnight.
 
 Strava limits: 100 req / 15-min window (windows reset at :00/:15/:30/:45), 1000/day (midnight UTC reset).
 
@@ -181,7 +183,7 @@ If Temporal cluster readiness on the Pi-hosted k3s is the long pole: refactor th
 2. Deploy new chart; verify serve tools against golden contract (§1.2).
 3. `schedule apply`; verify first delta sync completes and watermark advances.
 4. Delete CronJob (`kubectl delete -f sync-cronjob.yaml` equivalent via chart bump) **after** the first successful Temporal-synced interval — never let both run simultaneously (double-writer on the same rows; advisory lock covers tokens, not activities).
-5. Remove `retryablehttp` from `go.mod`; run `make deps`, `make vet`, `make test`.
+5. ~~Remove `retryablehttp` from `go.mod`; run `make deps`, `make vet`, `make test`.~~ Done early 2026-12-23 in Step 4 commit 2 (client retry machinery deleted along with the dependency).
 6. Remove SQLite engine from `sqlc.yaml`; regenerate; delete superseded code per §2.2 decision.
 7. Retire `modernc.org/sqlite` from non-test imports (keep in `go.mod` as test-only if the sentinel harness needs it).
 8. Commit everything; README updated with the new ops runbook (token bootstrap, schedule apply, rollback).

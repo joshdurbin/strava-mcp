@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hashicorp/go-retryablehttp"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 )
 
@@ -19,13 +18,6 @@ const (
 	baseURL        = "https://www.strava.com/api/v3"
 	perPage        = 200
 	requestTimeout = 30 * time.Second
-)
-
-// Default retry settings
-const (
-	defaultMaxRetries     = 5
-	defaultInitialBackoff = 1 * time.Second
-	defaultMaxBackoff     = 5 * time.Minute
 )
 
 // Activity represents a Strava activity from the API
@@ -146,8 +138,6 @@ type FetchResult struct {
 	Page         int
 	TotalFetched int
 	Error        error
-	RetryCount   int
-	IsRetrying   bool
 }
 
 // ErrPremiumRequired indicates the API endpoint requires Strava Summit subscription
@@ -156,183 +146,99 @@ var ErrPremiumRequired = fmt.Errorf("strava summit subscription required")
 // ErrRateLimited indicates the API returned a 429 rate limit error
 var ErrRateLimited = fmt.Errorf("rate limited")
 
-// Client is a Strava API client with automatic retry and backoff
+// StatusError reports an unexpected HTTP status returned by the API. The
+// Temporal activities classify 4xx StatusErrors as non-retryable (PLAN.md
+// §4.1: Temporal owns retries; 429 never surfaces as a StatusError because
+// it maps to ErrRateLimited and the typed quota deferrals).
+type StatusError struct {
+	StatusCode int
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("unexpected status code: %d", e.StatusCode)
+}
+
+// Client is a Strava API client. It performs exactly one HTTP request per
+// call and never retries or blocks on rate limits internally: Temporal
+// workflows own retry policies and quota deferrals (PLAN.md §4.2), while the
+// legacy in-process workers use WaitForRateLimit to block in place.
 type Client struct {
-	httpClient  *retryablehttp.Client
+	httpClient  *http.Client
 	accessToken string
 	baseURL     string
 	rateMu      sync.RWMutex
 	rateLimit   RateLimitInfo
 }
 
-// RetryConfig holds retry/backoff settings
-type RetryConfig struct {
-	MaxRetries int
-	MinWait    time.Duration
-	MaxWait    time.Duration
-}
-
-// DefaultRetryConfig returns the default retry configuration
-func DefaultRetryConfig() RetryConfig {
-	return RetryConfig{
-		MaxRetries: defaultMaxRetries,
-		MinWait:    defaultInitialBackoff,
-		MaxWait:    defaultMaxBackoff,
-	}
-}
-
-// NewClient creates a new Strava API client with automatic retry
+// NewClient creates a new Strava API client
 func NewClient(accessToken string) *Client {
-	return newClientWithConfig(accessToken, baseURL, defaultMaxRetries, defaultInitialBackoff, defaultMaxBackoff)
-}
-
-// NewClientWithRetryConfig creates a new Strava API client with custom retry settings
-func NewClientWithRetryConfig(accessToken string, cfg RetryConfig) *Client {
-	return newClientWithConfig(accessToken, baseURL, cfg.MaxRetries, cfg.MinWait, cfg.MaxWait)
+	return newClient(accessToken, baseURL)
 }
 
 // NewClientWithBaseURL creates a new Strava API client with a custom base URL (for testing)
 func NewClientWithBaseURL(accessToken, customBaseURL string) *Client {
-	return newClientWithConfig(accessToken, customBaseURL, defaultMaxRetries, defaultInitialBackoff, defaultMaxBackoff)
+	return newClient(accessToken, customBaseURL)
 }
 
-func newClientWithConfig(accessToken, baseURL string, maxRetries int, minWait, maxWait time.Duration) *Client {
-	log := logging.Logger
-	client := retryablehttp.NewClient()
-	client.RetryMax = maxRetries
-	client.RetryWaitMin = minWait
-	client.RetryWaitMax = maxWait
-	client.Logger = &logging.LeveledLogger{}
-
-	// Custom retry policy: retry on 429 and 5xx, but not on 402 (premium required)
-	client.CheckRetry = func(ctx context.Context, resp *http.Response, err error) (bool, error) {
-		// Don't retry on context errors
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-
-		// Retry on connection errors
-		if err != nil {
-			return true, nil
-		}
-
-		// Don't retry on 402 Payment Required (premium feature)
-		if resp.StatusCode == http.StatusPaymentRequired {
-			return false, nil
-		}
-
-		// Don't retry on 404 Not Found
-		if resp.StatusCode == http.StatusNotFound {
-			return false, nil
-		}
-
-		// Retry on 429 Too Many Requests (rate limited)
-		if resp.StatusCode == http.StatusTooManyRequests {
-			return true, nil
-		}
-
-		// Retry on 5xx server errors
-		if resp.StatusCode >= 500 {
-			return true, nil
-		}
-
-		return false, nil
-	}
-
-	// Custom backoff that waits for rate limit window resets
-	client.Backoff = func(min, max time.Duration, attemptNum int, resp *http.Response) time.Duration {
-		// For rate limit responses, wait until the 15-minute window resets
-		if resp != nil && resp.StatusCode == http.StatusTooManyRequests {
-			// Check Retry-After header first (if Strava provides it)
-			if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
-				if seconds, err := strconv.Atoi(retryAfter); err == nil {
-					wait := time.Duration(seconds) * time.Second
-					log.Info().
-						Dur("wait", wait).
-						Int("attempt", attemptNum).
-						Msg("rate limited, waiting for Retry-After header")
-					return wait
-				}
-			}
-
-			// Calculate time until next 15-minute window reset
-			wait := timeUntilNext15MinWindow(time.Now())
-			log.Info().
-				Dur("wait", wait).
-				Int("attempt", attemptNum).
-				Msg("rate limited, waiting for 15-minute window reset")
-			return wait
-		}
-
-		// For non-rate-limit errors (5xx, connection errors), use exponential backoff
-		wait := min * time.Duration(1<<uint(attemptNum))
-		if wait > max {
-			wait = max
-		}
-		log.Info().
-			Dur("wait", wait).
-			Int("attempt", attemptNum).
-			Dur("max_wait", max).
-			Msg("backing off before retry")
-		return wait
-	}
-
-	// Hook to log requests
-	client.RequestLogHook = func(logger retryablehttp.Logger, req *http.Request, retry int) {
-		if retry > 0 {
-			log.Info().
-				Str("url", req.URL.Path).
-				Int("attempt", retry+1).
-				Msg("retrying request")
-		}
-
-		// Log request headers at trace level (-vv)
-		if logging.IsTraceEnabled() {
-			log.Debug().
-				Str("method", req.Method).
-				Str("url", req.URL.String()).
-				Str("headers", formatHeaders(req.Header)).
-				Msg("request headers")
-		}
-	}
-
-	// Hook to log responses and capture rate limit info
-	client.ResponseLogHook = func(logger retryablehttp.Logger, resp *http.Response) {
-		rateLimit := parseRateLimitHeaders(resp.Header, time.Now())
-
-		// Log response headers at trace level (-vv)
-		if logging.IsTraceEnabled() {
-			log.Debug().
-				Int("status", resp.StatusCode).
-				Str("url", resp.Request.URL.Path).
-				Str("headers", formatHeaders(resp.Header)).
-				Msg("response headers")
-		}
-
-		if resp.StatusCode == http.StatusTooManyRequests {
-			log.Warn().
-				Int("status", resp.StatusCode).
-				Str("url", resp.Request.URL.Path).
-				Str("15min_usage", fmt.Sprintf("%d/%d", rateLimit.Usage15Min, rateLimit.Limit15Min)).
-				Str("daily_usage", fmt.Sprintf("%d/%d", rateLimit.UsageDaily, rateLimit.LimitDaily)).
-				Dur("wait_for_reset", rateLimit.TimeUntil15MinReset).
-				Msg("rate limited by API")
-		}
-	}
-
+func newClient(accessToken, baseURL string) *Client {
 	return &Client{
-		httpClient:  client,
+		httpClient:  &http.Client{Timeout: requestTimeout},
 		accessToken: accessToken,
 		baseURL:     baseURL,
 	}
 }
 
-// WithRetryConfig sets custom retry configuration (useful for testing)
-func (c *Client) WithRetryConfig(maxRetries int, initialBackoff, maxBackoff time.Duration) *Client {
-	c.httpClient.RetryMax = maxRetries
-	c.httpClient.RetryWaitMin = initialBackoff
-	c.httpClient.RetryWaitMax = maxBackoff
-	return c
+// do performs a single authenticated GET request against the API and
+// returns the response (the caller closes the body) together with the rate
+// limit snapshot parsed from this response. Every response updates the
+// stored rate limit info (PLAN.md §4.2: parseRateLimitHeaders on every
+// response), so callers can make proactive budget decisions before the next
+// request.
+func (c *Client) do(ctx context.Context, url string) (*http.Response, RateLimitInfo, error) {
+	log := logging.Logger
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, RateLimitInfo{}, fmt.Errorf("creating request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.accessToken)
+
+	// Log request headers at trace level (-vv)
+	if logging.IsTraceEnabled() {
+		log.Debug().
+			Str("method", req.Method).
+			Str("url", req.URL.String()).
+			Str("headers", formatHeaders(req.Header)).
+			Msg("request headers")
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, RateLimitInfo{}, fmt.Errorf("executing request: %w", err)
+	}
+
+	rateLimit := c.updateRateLimit(resp)
+
+	// Log response headers at trace level (-vv)
+	if logging.IsTraceEnabled() {
+		log.Debug().
+			Int("status", resp.StatusCode).
+			Str("url", resp.Request.URL.Path).
+			Str("headers", formatHeaders(resp.Header)).
+			Msg("response headers")
+	}
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		log.Warn().
+			Int("status", resp.StatusCode).
+			Str("url", resp.Request.URL.Path).
+			Str("15min_usage", fmt.Sprintf("%d/%d", rateLimit.Usage15Min, rateLimit.Limit15Min)).
+			Str("daily_usage", fmt.Sprintf("%d/%d", rateLimit.UsageDaily, rateLimit.LimitDaily)).
+			Dur("wait_for_reset", rateLimit.TimeUntil15MinReset).
+			Msg("rate limited by API")
+	}
+
+	return resp, rateLimit, nil
 }
 
 // GetRateLimit returns the current rate limit info (with recalculated reset times)
@@ -485,28 +391,18 @@ func (c *Client) FetchActivitiesSince(ctx context.Context, since time.Time, prog
 func (c *Client) FetchActivityZones(ctx context.Context, activityID int64) ([]ActivityZone, error) {
 	url := fmt.Sprintf("%s/activities/%d/zones", c.baseURL, activityID)
 
-	req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, _, err := c.do(ctx, url)
 	if err != nil {
-		return nil, fmt.Errorf("creating request: %w", err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+c.accessToken)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("executing request: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
-
-	// Update rate limit info
-	rateLimit := c.updateRateLimit(resp)
 
 	// 402 Payment Required - requires Strava Summit subscription
 	if resp.StatusCode == http.StatusPaymentRequired {
 		return nil, ErrPremiumRequired
 	}
 
-	// 429 handled by retryablehttp, but if we still get here after retries exhausted
+	// 429 rate limited - surfaced to the caller (Temporal defers, legacy waits)
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return nil, ErrRateLimited
 	}
@@ -516,12 +412,8 @@ func (c *Client) FetchActivityZones(ctx context.Context, activityID int64) ([]Ac
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		return nil, &StatusError{StatusCode: resp.StatusCode}
 	}
-
-	// Update rate limit from successful response
-	c.updateRateLimit(resp)
-	_ = rateLimit // Used above
 
 	var zones []ActivityZone
 	if err := json.NewDecoder(resp.Body).Decode(&zones); err != nil {
@@ -537,29 +429,18 @@ func (c *Client) fetchActivitiesPage(ctx context.Context, page int, after int64)
 		url += fmt.Sprintf("&after=%d", after)
 	}
 
-	req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, rateLimit, err := c.do(ctx, url)
 	if err != nil {
-		return nil, RateLimitInfo{}, fmt.Errorf("creating request: %w", err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+c.accessToken)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, RateLimitInfo{}, fmt.Errorf("executing request: %w", err)
+		return nil, RateLimitInfo{}, err
 	}
 	defer resp.Body.Close()
 
-	// Update rate limit info
-	rateLimit := c.updateRateLimit(resp)
-
 	if resp.StatusCode == http.StatusTooManyRequests {
-		// Retries exhausted
 		return nil, rateLimit, ErrRateLimited
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, rateLimit, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		return nil, rateLimit, &StatusError{StatusCode: resp.StatusCode}
 	}
 
 	var activities []Activity

@@ -30,7 +30,8 @@ const zoneBatchPause = 500 * time.Millisecond
 // defaultActivityOptions bound retries so a persistently failing activity
 // (e.g. a corrupt database row) fails the workflow run instead of retrying
 // forever and blocking the schedule. Quota waits are handled by workflow
-// sleeps, not activity retries.
+// sleeps, not activity retries; permanent Strava 4xx failures are marked
+// non-retryable by the activities themselves (classifyAPIError).
 func defaultActivityOptions() workflow.ActivityOptions {
 	return workflow.ActivityOptions{
 		StartToCloseTimeout:    5 * time.Minute,
@@ -40,7 +41,7 @@ func defaultActivityOptions() workflow.ActivityOptions {
 			BackoffCoefficient:     2.0,
 			MaximumInterval:        1 * time.Minute,
 			MaximumAttempts:        5,
-			NonRetryableErrorTypes: []string{PremiumRequiredErrorType},
+			NonRetryableErrorTypes: []string{PremiumRequiredErrorType, ClientErrorType},
 		},
 	}
 }
@@ -55,8 +56,8 @@ func quickActivityOptions() workflow.ActivityOptions {
 
 func zoneActivityOptions() workflow.ActivityOptions {
 	opts := defaultActivityOptions()
-	// A batch performs up to 25 API calls; allow generous time for the
-	// client's internal backoff without failing the batch.
+	// A batch performs up to 25 API calls; allow generous time so a slow
+	// window (or a few activity-level retries) does not fail the batch.
 	opts.StartToCloseTimeout = 10 * time.Minute
 	opts.ScheduleToCloseTimeout = 1 * time.Hour
 	return opts

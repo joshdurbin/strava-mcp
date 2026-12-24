@@ -6,7 +6,6 @@ import (
 
 	"github.com/joshdurbin/strava-mcp/internal/auth"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
-	"github.com/joshdurbin/strava-mcp/internal/strava"
 	stravatemprol "github.com/joshdurbin/strava-mcp/internal/temporal"
 	"github.com/spf13/cobra"
 )
@@ -113,7 +112,6 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 		Deps: stravatemprol.ActivityDeps{
 			Store:   appStore,
 			Storage: storage,
-			Retry:   strava.DefaultRetryConfig(),
 		},
 	})
 

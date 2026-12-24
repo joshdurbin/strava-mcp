@@ -3,6 +3,7 @@ package strava
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -58,8 +59,7 @@ func TestFetchAllActivities(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClientWithBaseURL("test-token", server.URL).
-		WithRetryConfig(3, 10*time.Millisecond, 50*time.Millisecond)
+	client := NewClientWithBaseURL("test-token", server.URL)
 
 	var progressCalls []FetchResult
 
@@ -110,8 +110,7 @@ func TestFetchAllActivitiesUnauthorized(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClientWithBaseURL("invalid-token", server.URL).
-		WithRetryConfig(2, 10*time.Millisecond, 50*time.Millisecond)
+	client := NewClientWithBaseURL("invalid-token", server.URL)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -120,6 +119,11 @@ func TestFetchAllActivitiesUnauthorized(t *testing.T) {
 
 	if err == nil {
 		t.Error("expected error for unauthorized request")
+	}
+
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusUnauthorized {
+		t.Errorf("expected unauthorized StatusError, got %v", err)
 	}
 }
 
@@ -130,8 +134,7 @@ func TestFetchAllActivitiesContextCancellation(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClientWithBaseURL("test-token", server.URL).
-		WithRetryConfig(3, 10*time.Millisecond, 50*time.Millisecond)
+	client := NewClientWithBaseURL("test-token", server.URL)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
@@ -144,52 +147,42 @@ func TestFetchAllActivitiesContextCancellation(t *testing.T) {
 	}
 }
 
-func TestFetchAllActivitiesRateLimited(t *testing.T) {
+// TestFetchActivitiesRateLimited verifies the client's contract after
+// retryablehttp removal (PLAN.md §4.1): a 429 is surfaced immediately as the
+// typed ErrRateLimited with the parsed rate limit snapshot, and the client
+// never retries or blocks in place. Recovery is the caller's job (Temporal
+// deferrals / legacy WaitForRateLimit).
+func TestFetchActivitiesRateLimited(t *testing.T) {
 	rateLimitedCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		page := r.URL.Query().Get("page")
-
-		// Return 429 for first two calls to page 1, then succeed
-		if page == "1" {
-			rateLimitedCalls++
-			if rateLimitedCalls <= 2 {
-				w.Header().Set("Retry-After", "0")
-				w.WriteHeader(http.StatusTooManyRequests)
-				return
-			}
-			activities := []Activity{{ID: 1, Name: "Test"}}
-			json.NewEncoder(w).Encode(activities)
-			return
-		}
-
-		// Page 2 returns empty to end pagination
-		json.NewEncoder(w).Encode([]Activity{})
+		rateLimitedCalls++
+		w.Header().Set("Retry-After", "0")
+		w.Header().Set("X-RateLimit-Limit", "100,1000")
+		w.Header().Set("X-RateLimit-Usage", "100,50")
+		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer server.Close()
 
-	// Use short backoff times for faster tests
-	client := NewClientWithBaseURL("test-token", server.URL).
-		WithRetryConfig(5, 10*time.Millisecond, 100*time.Millisecond)
+	client := NewClientWithBaseURL("test-token", server.URL)
 
-	var progressCalls []FetchResult
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	activities, err := client.FetchAllActivities(ctx, func(result FetchResult) {
-		progressCalls = append(progressCalls, result)
-	})
-
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	_, err := client.FetchAllActivities(ctx, nil)
+	if !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("expected ErrRateLimited, got %v", err)
 	}
 
-	if len(activities) != 1 {
-		t.Errorf("expected 1 activity, got %d", len(activities))
+	if rateLimitedCalls != 1 {
+		t.Errorf("expected exactly 1 request (no client-side retries), got %d", rateLimitedCalls)
 	}
 
-	// Should have had retries for page 1
-	if rateLimitedCalls < 3 {
-		t.Errorf("expected at least 3 calls to page 1 (2 rate-limited + 1 success), got %d", rateLimitedCalls)
+	rl := client.GetRateLimit()
+	if rl.Usage15Min != 100 || rl.Limit15Min != 100 || !rl.IsRateLimited {
+		t.Errorf("expected rate limit snapshot 100/100 rate limited, got %+v", rl)
+	}
+	if rl.ShouldWaitForRateLimit() <= 0 {
+		t.Error("expected a positive recommended wait after being rate limited")
 	}
 }
 
@@ -236,10 +229,10 @@ func TestActivityJSONUnmarshal(t *testing.T) {
 
 func TestTimeUntilNext15MinWindow(t *testing.T) {
 	tests := []struct {
-		name     string
-		time     time.Time
-		minWait  time.Duration
-		maxWait  time.Duration
+		name    string
+		time    time.Time
+		minWait time.Duration
+		maxWait time.Duration
 	}{
 		{
 			name:    "at minute 0, should wait ~15 minutes",
@@ -391,8 +384,7 @@ func TestFetchActivitiesSince(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClientWithBaseURL("test-token", server.URL).
-		WithRetryConfig(3, 10*time.Millisecond, 50*time.Millisecond)
+	client := NewClientWithBaseURL("test-token", server.URL)
 
 	since := time.Now().Add(-24 * time.Hour)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -16,7 +16,6 @@ import (
 	"github.com/joshdurbin/strava-mcp/internal/observability"
 	"github.com/joshdurbin/strava-mcp/internal/server"
 	"github.com/joshdurbin/strava-mcp/internal/store"
-	"github.com/joshdurbin/strava-mcp/internal/strava"
 	"github.com/joshdurbin/strava-mcp/internal/workers"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -125,7 +124,7 @@ func SyncOnce(cfg *RuntimeConfig) error {
 		return fmt.Errorf("authentication: %w", err)
 	}
 
-	return workers.SyncOnce(ctx, appStore.Queries, accessToken, strava.DefaultRetryConfig())
+	return workers.SyncOnce(ctx, appStore.Queries, accessToken)
 }
 
 func MigrateUp(cfg *RuntimeConfig) error {
@@ -146,10 +145,8 @@ func startSyncWorkers(ctx context.Context, g *errgroup.Group, gCtx context.Conte
 		return fmt.Errorf("authentication: %w", err)
 	}
 
-	retryConfig := strava.DefaultRetryConfig()
-
 	if initialSync {
-		if err := workers.SyncOnce(ctx, queries, accessToken, retryConfig); err != nil {
+		if err := workers.SyncOnce(ctx, queries, accessToken); err != nil {
 			logging.Logger.Warn().Err(err).Msg("initial sync failed")
 		}
 		workers.LogDatabaseStats(ctx, queries)
@@ -161,13 +158,13 @@ func startSyncWorkers(ctx context.Context, g *errgroup.Group, gCtx context.Conte
 		return nil
 	})
 
-	activitySyncer := workers.NewActivitySyncer(queries, storage, cfg.SyncInterval, retryConfig)
+	activitySyncer := workers.NewActivitySyncer(queries, storage, cfg.SyncInterval)
 	g.Go(func() error {
 		activitySyncer.Run(gCtx)
 		return nil
 	})
 
-	zoneSyncer := workers.NewZoneSyncer(queries, storage, cfg.SyncInterval, retryConfig)
+	zoneSyncer := workers.NewZoneSyncer(queries, storage, cfg.SyncInterval)
 	g.Go(func() error {
 		zoneSyncer.Run(gCtx)
 		return nil

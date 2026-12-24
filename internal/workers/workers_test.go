@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/joshdurbin/strava-mcp/internal/db"
-	"github.com/joshdurbin/strava-mcp/internal/strava"
 	_ "modernc.org/sqlite"
 )
 
@@ -86,23 +85,17 @@ func TestNewTokenRefresher(t *testing.T) {
 func TestNewActivitySyncer(t *testing.T) {
 	t.Parallel()
 
-	retryConfig := strava.DefaultRetryConfig()
-	syncer := NewActivitySyncer(nil, nil, 15*time.Minute, retryConfig)
+	syncer := NewActivitySyncer(nil, nil, 15*time.Minute)
 
 	if syncer.interval != 15*time.Minute {
 		t.Errorf("expected interval 15m, got %v", syncer.interval)
-	}
-
-	if syncer.retryConfig.MaxRetries != retryConfig.MaxRetries {
-		t.Errorf("expected retry max %d, got %d", retryConfig.MaxRetries, syncer.retryConfig.MaxRetries)
 	}
 }
 
 func TestNewZoneSyncer(t *testing.T) {
 	t.Parallel()
 
-	retryConfig := strava.DefaultRetryConfig()
-	syncer := NewZoneSyncer(nil, nil, 1*time.Hour, retryConfig)
+	syncer := NewZoneSyncer(nil, nil, 1*time.Hour)
 
 	if syncer.interval != 1*time.Hour {
 		t.Errorf("expected interval 1h, got %v", syncer.interval)

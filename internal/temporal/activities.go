@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	sdktemporal "go.temporal.io/sdk/temporal"
+
 	"github.com/joshdurbin/strava-mcp/internal/auth"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	"github.com/joshdurbin/strava-mcp/internal/observability"
@@ -33,6 +35,12 @@ const (
 // non-retryable in the activity RetryPolicies.
 const PremiumRequiredErrorType = "StravaPremiumRequired"
 
+// ClientErrorType is the Temporal error type for permanent Strava API
+// failures (4xx responses other than 429/402, which the quota machinery
+// handles). Activities wrap them as non-retryable so Temporal fails the run
+// fast instead of burning attempts on a permanent error (PLAN.md §4.1).
+const ClientErrorType = "StravaClientError"
+
 // tokenRefreshWindow mirrors the legacy TokenRefresher: refresh when the
 // access token expires within this window.
 const tokenRefreshWindow = 10 * time.Minute
@@ -45,7 +53,6 @@ const tokenAdvisoryLockKey int64 = 0x537472617661 // "Strava"
 type ActivityDeps struct {
 	Store   *store.Store
 	Storage *auth.Storage
-	Retry   strava.RetryConfig
 }
 
 // FetchPageResult is the success payload of FetchActivityPage. Quota
@@ -120,14 +127,14 @@ func (a *Activities) FetchActivityPage(ctx context.Context, page int, afterEpoch
 	a.recordRateLimit(rateLimit)
 	if err != nil {
 		if errors.Is(err, strava.ErrRateLimited) {
-			// 429 after the client's internal retries: defer instead of failing.
+			// 429 from the API: defer to the workflow instead of failing.
 			deferral := a.rateLimitDeferral(rateLimit)
 			logging.Logger.Info().Str("deferral", deferral.String()).
 				Int("page", page).
 				Msg("activity fetch rate limited, deferring")
 			return FetchPageResult{Deferral: deferral}, nil
 		}
-		return FetchPageResult{}, fmt.Errorf("fetching activity page %d: %w", page, err)
+		return FetchPageResult{}, classifyAPIError(fmt.Errorf("fetching activity page %d: %w", page, err))
 	}
 
 	observability.ActivitiesFetched.Add(float64(len(activities)))
@@ -215,7 +222,7 @@ func (a *Activities) SyncZoneBatch(ctx context.Context, batchSize int) (ZoneBatc
 		return ZoneBatchResult{Synced: synced, Deferral: deferral}, nil
 	case err != nil:
 		observability.ZoneBatches.WithLabelValues("error").Inc()
-		return ZoneBatchResult{}, err
+		return ZoneBatchResult{}, classifyAPIError(err)
 	}
 	observability.ZoneBatches.WithLabelValues("success").Inc()
 
@@ -234,6 +241,20 @@ func (a *Activities) rateLimitDeferral(info strava.RateLimitInfo) *RateLimitDefe
 		return newDeferral(BudgetDaily, info.TimeUntilDailyReset, info)
 	}
 	return FifteenMinDeferral(info)
+}
+
+// classifyAPIError maps Strava API failures onto Temporal retry semantics
+// (PLAN.md §4.1: Temporal owns retries). 4xx responses other than 429/402 -
+// which never reach here because the quota machinery handles them - are
+// permanent for this credential set, so they become non-retryable
+// ApplicationErrors and fail the workflow run fast. 5xx and network errors
+// stay retryable under the activity retry policy.
+func classifyAPIError(err error) error {
+	var statusErr *strava.StatusError
+	if errors.As(err, &statusErr) && statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 {
+		return sdktemporal.NewApplicationError(ClientErrorType, err.Error(), true)
+	}
+	return err
 }
 
 // RefreshTokenIfNeeded refreshes the stored Strava tokens when the access
@@ -311,7 +332,7 @@ func (a *Activities) client() (*strava.Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.stravaClient == nil || a.clientToken != token {
-		a.stravaClient = strava.NewClientWithRetryConfig(token, a.deps.Retry)
+		a.stravaClient = strava.NewClient(token)
 		a.clientToken = token
 		a.lastRateLimit = strava.RateLimitInfo{}
 		a.lastRateLimitAt = time.Time{}

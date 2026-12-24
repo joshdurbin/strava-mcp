@@ -85,25 +85,6 @@ func ToJSON(v any) string {
 	return s
 }
 
-// LeveledLogger implements retryablehttp.LeveledLogger using zerolog
-type LeveledLogger struct{}
-
-func (l *LeveledLogger) Error(msg string, keysAndValues ...interface{}) {
-	Logger.Error().Fields(keysAndValues).Msg(msg)
-}
-
-func (l *LeveledLogger) Info(msg string, keysAndValues ...interface{}) {
-	Logger.Info().Fields(keysAndValues).Msg(msg)
-}
-
-func (l *LeveledLogger) Debug(msg string, keysAndValues ...interface{}) {
-	Logger.Debug().Fields(keysAndValues).Msg(msg)
-}
-
-func (l *LeveledLogger) Warn(msg string, keysAndValues ...interface{}) {
-	Logger.Warn().Fields(keysAndValues).Msg(msg)
-}
-
 // Info logs at info level with key-value pairs (slog-compatible API)
 func Info(msg string, keysAndValues ...interface{}) {
 	Logger.Info().Fields(keysAndValues).Msg(msg)
