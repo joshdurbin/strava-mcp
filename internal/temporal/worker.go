@@ -26,6 +26,7 @@ func NewWorker(cfg WorkerConfig) sdkworker.Worker {
 
 	w.RegisterWorkflowWithOptions(SyncDeltaWorkflow, workflow.RegisterOptions{Name: WorkflowSyncDelta})
 	w.RegisterWorkflowWithOptions(ZoneSyncWorkflow, workflow.RegisterOptions{Name: WorkflowZoneSync})
+	w.RegisterWorkflowWithOptions(AthleteSyncWorkflow, workflow.RegisterOptions{Name: WorkflowAthleteSync})
 	w.RegisterWorkflowWithOptions(TokenRefreshWorkflow, workflow.RegisterOptions{Name: WorkflowTokenRefresh})
 
 	w.RegisterActivity(NewActivities(cfg.Deps))

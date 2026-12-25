@@ -1,6 +1,7 @@
 package temporal
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,6 +15,7 @@ const (
 	WorkflowSyncDelta    = "StravaSyncDelta"
 	WorkflowZoneSync     = "StravaZoneSync"
 	WorkflowTokenRefresh = "StravaTokenRefresh"
+	WorkflowAthleteSync  = "StravaAthleteSync"
 )
 
 // deltaOverlapWindow is the deliberate 48h overlap on delta syncs: Strava
@@ -42,7 +44,7 @@ func defaultActivityOptions() workflow.ActivityOptions {
 			BackoffCoefficient:     2.0,
 			MaximumInterval:        1 * time.Minute,
 			MaximumAttempts:        5,
-			NonRetryableErrorTypes: []string{PremiumRequiredErrorType, ClientErrorType},
+			NonRetryableErrorTypes: []string{PremiumRequiredErrorType, ClientErrorType, AthleteMismatchErrorType},
 		},
 	}
 }
@@ -61,6 +63,8 @@ func zoneActivityOptions() workflow.ActivityOptions {
 	// window (or a few activity-level retries) does not fail the batch.
 	opts.StartToCloseTimeout = 10 * time.Minute
 	opts.ScheduleToCloseTimeout = 1 * time.Hour
+	// The batch heartbeats per activity; a silent hang is caught in a minute.
+	opts.HeartbeatTimeout = 1 * time.Minute
 	return opts
 }
 
@@ -82,60 +86,90 @@ func tokenRotationActivityOptions() workflow.ActivityOptions {
 // fail the run so the schedule surfaces it instead of looping forever.
 const maxRotationDeferrals = 10
 
-// SyncDeltaWorkflow mirrors the legacy ActivitySyncer: delta sync from the
-// watermark (latest activity start date, minus the 48h overlap), fetching
-// and committing one page at a time. Because the watermark is derived from
-// committed rows, it advances only as pages complete, and any crash simply
-// replays from the last committed page (the upsert makes replays idempotent).
-func SyncDeltaWorkflow(ctx workflow.Context) error {
-	start := workflow.Now(ctx)
-	err := runSyncDelta(ctx)
+// SyncDeltaInput carries the paging cursor across ContinueAsNew boundaries.
+// The zero value (what the schedule starts the workflow with) means "begin a
+// new sync": the first run resolves the watermark itself.
+type SyncDeltaInput struct {
+	Started    bool      // false on the first run of a sync
+	StartedAt  time.Time // original start, for the duration metric
+	AfterEpoch int64     // 0 = full sync
+	NextPage   int       // 1-based
+	TotalSaved int
+}
+
+// maxPagesPerRun bounds the history of one workflow run: after this many
+// pages the workflow continues as new with its cursor, so a first full sync
+// of a large account never grows an unbounded event history.
+const maxPagesPerRun = 20
+
+// SyncDeltaWorkflow runs a delta sync from the watermark (latest activity
+// start date, minus the 48h overlap), fetching and committing one page at a
+// time. Because the watermark is derived from committed rows, any crash
+// simply replays from the last committed page (the upsert makes replays
+// idempotent). Long syncs continue-as-new with their paging cursor.
+func SyncDeltaWorkflow(ctx workflow.Context, in SyncDeltaInput) error {
+	if !in.Started {
+		in.StartedAt = workflow.Now(ctx)
+	}
+	err := runSyncDelta(ctx, in)
+
+	var continueAsNew *workflow.ContinueAsNewError
+	if errors.As(err, &continueAsNew) {
+		return err // not a completion: metrics are recorded by the final run
+	}
 
 	status := "success"
 	if err != nil {
 		status = "error"
 	}
-	recordSyncRun(ctx, "activity", status, workflow.Now(ctx).Sub(start).Seconds())
+	recordSyncRun(ctx, "activity", status, workflow.Now(ctx).Sub(in.StartedAt).Seconds())
 	return err
 }
 
-func runSyncDelta(ctx workflow.Context) error {
+func runSyncDelta(ctx workflow.Context, in SyncDeltaInput) error {
 	logger := workflow.GetLogger(ctx)
 	actx := workflow.WithActivityOptions(ctx, defaultActivityOptions())
 
-	var watermark time.Time
-	if err := workflow.ExecuteActivity(actx, ActivityLoadSyncWatermark).Get(ctx, &watermark); err != nil {
-		return err
-	}
-
-	afterEpoch := int64(0)
-	if watermark.IsZero() {
-		logger.Info("no existing activities - performing full sync")
-	} else {
-		afterEpoch = watermark.Add(-deltaOverlapWindow).Unix()
-		logger.Info("performing delta sync",
-			"watermark", watermark,
-			"since", time.Unix(afterEpoch, 0).UTC())
-	}
-
-	totalSaved := 0
-	for page := 1; ; page++ {
-		var result FetchPageResult
-		if err := workflow.ExecuteActivity(actx, ActivityFetchActivityPage, page, afterEpoch).Get(ctx, &result); err != nil {
+	if !in.Started {
+		// Pin the sync to the configured athlete before spending quota.
+		vctx := workflow.WithActivityOptions(ctx, quickActivityOptions())
+		if err := workflow.ExecuteActivity(vctx, ActivityVerifyAthlete).Get(ctx, nil); err != nil {
 			return err
 		}
 
-		if len(result.Activities) > 0 {
-			var saved int
-			if err := workflow.ExecuteActivity(actx, ActivitySaveActivities, result.Activities).Get(ctx, &saved); err != nil {
-				return err
-			}
-			totalSaved += saved
-			logger.Info("activity page saved",
-				"page", page,
-				"fetched", len(result.Activities),
-				"saved", saved,
-				"total_saved", totalSaved)
+		var watermark time.Time
+		if err := workflow.ExecuteActivity(actx, ActivityLoadSyncWatermark).Get(ctx, &watermark); err != nil {
+			return err
+		}
+		if watermark.IsZero() {
+			logger.Info("no existing activities - performing full sync")
+		} else {
+			in.AfterEpoch = watermark.Add(-deltaOverlapWindow).Unix()
+			logger.Info("performing delta sync",
+				"watermark", watermark,
+				"since", time.Unix(in.AfterEpoch, 0).UTC())
+		}
+		in.Started = true
+		in.NextPage = 1
+	}
+
+	for pages := 0; ; {
+		if pages >= maxPagesPerRun {
+			return workflow.NewContinueAsNewError(ctx, WorkflowSyncDelta, in)
+		}
+
+		var result SyncPageResult
+		if err := workflow.ExecuteActivity(actx, ActivitySyncActivityPage, in.NextPage, in.AfterEpoch).Get(ctx, &result); err != nil {
+			return err
+		}
+		pages++
+		in.TotalSaved += result.Saved
+		if result.Fetched > 0 {
+			logger.Info("activity page synced",
+				"page", in.NextPage,
+				"fetched", result.Fetched,
+				"saved", result.Saved,
+				"total_saved", in.TotalSaved)
 		}
 
 		if result.Deferral != nil {
@@ -153,17 +187,20 @@ func runSyncDelta(ctx workflow.Context) error {
 			if err := workflow.Sleep(ctx, result.Deferral.Wait); err != nil {
 				return err
 			}
-			// Retry the same page after the 15-minute window reset. The
-			// page was either already saved (upsert-safe) or nothing was
-			// fetched; re-fetching is always correct.
+			if result.Fetched > 0 {
+				// The page was fetched and saved before the deferral
+				// (budget nearly spent): move on instead of re-fetching.
+				in.NextPage++
+			}
 			continue
 		}
 
-		if len(result.Activities) == 0 {
-			// Matches the legacy paging loop: an empty page ends the sync.
-			logger.Info("delta sync complete", "total_saved", totalSaved)
+		if result.Fetched == 0 {
+			// An empty page ends the sync.
+			logger.Info("delta sync complete", "total_saved", in.TotalSaved)
 			return nil
 		}
+		in.NextPage++
 	}
 }
 
@@ -184,6 +221,11 @@ func ZoneSyncWorkflow(ctx workflow.Context) error {
 
 func runZoneSync(ctx workflow.Context) (string, error) {
 	logger := workflow.GetLogger(ctx)
+
+	vctx := workflow.WithActivityOptions(ctx, quickActivityOptions())
+	if err := workflow.ExecuteActivity(vctx, ActivityVerifyAthlete).Get(ctx, nil); err != nil {
+		return "error", err
+	}
 
 	var remaining int64
 	countCtx := workflow.WithActivityOptions(ctx, quickActivityOptions())
@@ -259,6 +301,23 @@ func runZoneSync(ctx workflow.Context) (string, error) {
 	return "success", nil
 }
 
+// AthleteSyncWorkflow refreshes the athlete profile + totals snapshot. A quota
+// deferral just ends the run: the snapshot is low priority and the next
+// schedule tick retries, so it never sleeps on (or competes for) a window the
+// activity sync needs.
+func AthleteSyncWorkflow(ctx workflow.Context) error {
+	actx := workflow.WithActivityOptions(ctx, quickActivityOptions())
+	var result AthleteSnapshotResult
+	if err := workflow.ExecuteActivity(actx, ActivitySyncAthleteSnapshot).Get(ctx, &result); err != nil {
+		return err
+	}
+	if result.Deferral != nil {
+		workflow.GetLogger(ctx).Info("athlete snapshot deferred by rate limit; next tick retries",
+			"budget", string(result.Deferral.Budget))
+	}
+	return nil
+}
+
 // TokenRefreshWorkflow mirrors the legacy TokenRefresher tick: refresh the
 // stored tokens when the access token expires within 10 minutes, reconcile
 // the projected auth Secret, and wait for the projection to catch up
@@ -287,8 +346,9 @@ func TokenRefreshWorkflow(ctx workflow.Context) error {
 		}
 
 		if attempt >= maxRotationDeferrals {
-			return sdktemporal.NewApplicationError("TokenRotationPending",
-				fmt.Sprintf("token rotation still pending after %d attempts: %s", attempt, result.Pending.Reason), false)
+			return sdktemporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("token rotation still pending after %d attempts: %s", attempt, result.Pending.Reason),
+				"TokenRotationPending", nil)
 		}
 
 		logger.Info("token rotation pending, deferring",

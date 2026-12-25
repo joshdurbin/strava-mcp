@@ -44,6 +44,7 @@ spec:
             - --temporal-address={{ .Values.temporalWorker.address }}
             - --temporal-namespace={{ .Values.temporalWorker.namespace }}
             - --task-queue={{ .Values.temporalWorker.taskQueue }}
+            - --athlete-id={{ if not .Values.athlete.id }}{{ fail "athlete.id is required when temporalWorker.enabled (the Strava athlete to sync)" }}{{ end }}{{ .Values.athlete.id }}
             - --auth-secret={{ default (printf "%s-auth" (include "strava-mcp.fullname" .)) .Values.auth.existingSecret }}
             {{- if .Values.temporalWorker.metricsPort }}
             - --metrics-port={{ .Values.temporalWorker.metricsPort }}

@@ -761,3 +761,15 @@ WHERE (type = $1 OR $1 IS NULL)
   AND total_elevation_gain IS NOT NULL
 ORDER BY total_elevation_gain DESC
 LIMIT $4;
+
+-- name: UpsertAthleteSnapshot :exec
+INSERT INTO athlete_snapshot (singleton, athlete_id, profile, stats, synced_at)
+VALUES (true, $1, $2, $3, now())
+ON CONFLICT (singleton) DO UPDATE
+SET athlete_id = EXCLUDED.athlete_id,
+    profile = EXCLUDED.profile,
+    stats = EXCLUDED.stats,
+    synced_at = EXCLUDED.synced_at;
+
+-- name: GetAthleteSnapshot :one
+SELECT athlete_id, profile, stats, synced_at FROM athlete_snapshot WHERE singleton;

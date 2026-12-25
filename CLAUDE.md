@@ -63,8 +63,17 @@ on a dedicated worker deployment (PLAN.md §4-§5).
 - `internal/kube/` - auth Secret patching (JSON Patch with generation annotation)
 
 **Observability & Config** (`internal/observability/`, `internal/logging/`, `internal/cmd/secrets.go`)
-- Prometheus metrics (`strava_mcp_*`), HTTP request instrumentation
+- Prometheus metrics (`strava_mcp_*`), HTTP request instrumentation; Temporal SDK metrics via `internal/observability/temporal_metrics.go` (worker only)
 - Secrets: projected files under `/run/secrets` → env fallback (PLAN.md §3.2/§3.3)
+
+**Single athlete**: the worker requires `--athlete-id` / `STRAVA_MCP_ATHLETE_ID` (chart: `athlete.id`).
+`VerifyAthlete` (cached per access token) runs first in the sync workflows and fails non-retryably
+(`StravaAthleteMismatch`) if the credentials belong to anyone else; activities from another athlete are rejected too.
+
+**Temporal conventions**: errors that must not retry use `NewNonRetryableApplicationError(msg, type, cause)` and are
+listed in `NonRetryableErrorTypes`; `SyncActivityPage` fetches+saves in one activity (only counts enter history);
+`SyncDeltaWorkflow` continues-as-new every `maxPagesPerRun` pages carrying `SyncDeltaInput`; zone batches heartbeat.
+CI runs `workflowcheck` over `internal/temporal`; workflow tests live in `workflows_test.go`.
 
 ### Data Flow
 

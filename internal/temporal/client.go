@@ -10,6 +10,10 @@ import (
 type ClientConfig struct {
 	Address   string
 	Namespace string
+
+	// MetricsHandler receives the SDK's client and worker metrics. Nil
+	// disables them (CLI commands that only manage schedules).
+	MetricsHandler sdkclient.MetricsHandler
 }
 
 // Connect dials the Temporal service.
@@ -22,7 +26,8 @@ func Connect(cfg ClientConfig) (sdkclient.Client, error) {
 		namespace = "default"
 	}
 	return sdkclient.Dial(sdkclient.Options{
-		HostPort:  cfg.Address,
-		Namespace: namespace,
+		HostPort:       cfg.Address,
+		Namespace:      namespace,
+		MetricsHandler: cfg.MetricsHandler,
 	})
 }

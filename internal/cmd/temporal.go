@@ -7,7 +7,9 @@ import (
 	"github.com/joshdurbin/strava-mcp/internal/auth"
 	"github.com/joshdurbin/strava-mcp/internal/db"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
+	"github.com/joshdurbin/strava-mcp/internal/observability"
 	stravatemprol "github.com/joshdurbin/strava-mcp/internal/temporal"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 )
 
@@ -16,6 +18,7 @@ var (
 	temporalNamespace string
 	temporalTaskQueue string
 	authSecretName    string
+	athleteID         int64
 )
 
 func temporalCmd() *cobra.Command {
@@ -76,6 +79,7 @@ func addTemporalFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&temporalAddress, "temporal-address", envOrDefault("TEMPORAL_ADDRESS", "localhost:7233"), "Temporal frontend address (host:port)")
 	cmd.Flags().StringVar(&temporalNamespace, "temporal-namespace", envOrDefault("TEMPORAL_NAMESPACE", "default"), "Temporal namespace")
 	cmd.Flags().StringVar(&temporalTaskQueue, "task-queue", "strava-mcp", "Temporal task queue for workflows and activities")
+	cmd.Flags().Int64Var(&athleteID, "athlete-id", envInt64OrDefault("STRAVA_MCP_ATHLETE_ID", 0), "Strava athlete ID this deployment syncs (required for the worker); credentials belonging to any other athlete are rejected")
 	cmd.Flags().StringVar(&authSecretName, "auth-secret", envOrDefault("STRAVA_MCP_AUTH_SECRET", ""), "name of the pre-created Kubernetes auth Secret to JSON-Patch rotated tokens into (PLAN.md §4.3); empty disables Secret rotation (local development)")
 }
 
@@ -109,13 +113,20 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 	}
 	defer sqlDB.Close()
 
+	if athleteID <= 0 {
+		return fmt.Errorf("--athlete-id (STRAVA_MCP_ATHLETE_ID) is required: this server syncs exactly one athlete")
+	}
+
 	queries := db.New(sqlDB)
 	storage := auth.NewStorage(queries)
 	if _, err := ensureAuthenticated(storage); err != nil {
 		return fmt.Errorf("authentication: %w", err)
 	}
 
-	tc, err := stravatemprol.Connect(temporalClientConfig())
+	// Only the worker exports SDK metrics: they land on its /metrics endpoint.
+	clientCfg := temporalClientConfig()
+	clientCfg.MetricsHandler = observability.NewTemporalMetricsHandler(prometheus.DefaultRegisterer)
+	tc, err := stravatemprol.Connect(clientCfg)
 	if err != nil {
 		return fmt.Errorf("connecting to Temporal at %s: %w", temporalAddress, err)
 	}
@@ -128,6 +139,7 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 			Queries:        queries,
 			SQL:            sqlDB,
 			Storage:        storage,
+			AthleteID:      athleteID,
 			SecretRotation: secretRotationConfig(),
 		},
 	})
@@ -160,7 +172,7 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 	}
 }
 
-// TemporalScheduleApply creates or updates the three managed schedules so
+// TemporalScheduleApply creates or updates the managed schedules so
 // their intervals track the --sync-interval / --token-refresh-interval flags.
 func TemporalScheduleApply(cfg *RuntimeConfig) error {
 	ctx, cancel := signalContext()
@@ -248,6 +260,7 @@ func TemporalScheduleTerminate(args []string) error {
 			stravatemprol.ScheduleSyncDelta,
 			stravatemprol.ScheduleZoneSync,
 			stravatemprol.ScheduleTokenRefresh,
+			stravatemprol.ScheduleAthleteSync,
 		}
 	}
 	for _, id := range ids {

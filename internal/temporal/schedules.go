@@ -18,7 +18,11 @@ const (
 	ScheduleSyncDelta    = "strava-mcp-sync-delta"
 	ScheduleZoneSync     = "strava-mcp-zone-sync"
 	ScheduleTokenRefresh = "strava-mcp-token-refresh"
+	ScheduleAthleteSync  = "strava-mcp-athlete-sync"
 )
+
+// athleteSyncInterval: profile/totals change slowly and cost two requests.
+const athleteSyncInterval = 6 * time.Hour
 
 // ScheduleConfig describes one managed schedule: which workflow to run, how
 // often, and on which task queue.
@@ -27,6 +31,10 @@ type ScheduleConfig struct {
 	WorkflowName string
 	Interval     time.Duration
 	TaskQueue    string
+	// Args are the workflow arguments. Workflows with an input struct get an
+	// explicit zero value so decoding never depends on SDK tolerance for
+	// missing arguments.
+	Args []any
 }
 
 // ManagedSchedules returns the three schedules the Strava sync needs,
@@ -34,8 +42,9 @@ type ScheduleConfig struct {
 // token refresh on its own interval).
 func ManagedSchedules(taskQueue string, syncInterval, tokenRefreshInterval time.Duration) []ScheduleConfig {
 	return []ScheduleConfig{
-		{ID: ScheduleSyncDelta, WorkflowName: WorkflowSyncDelta, Interval: syncInterval, TaskQueue: taskQueue},
+		{ID: ScheduleSyncDelta, WorkflowName: WorkflowSyncDelta, Interval: syncInterval, TaskQueue: taskQueue, Args: []any{SyncDeltaInput{}}},
 		{ID: ScheduleZoneSync, WorkflowName: WorkflowZoneSync, Interval: syncInterval, TaskQueue: taskQueue},
+		{ID: ScheduleAthleteSync, WorkflowName: WorkflowAthleteSync, Interval: athleteSyncInterval, TaskQueue: taskQueue},
 		{ID: ScheduleTokenRefresh, WorkflowName: WorkflowTokenRefresh, Interval: tokenRefreshInterval, TaskQueue: taskQueue},
 	}
 }
@@ -57,6 +66,7 @@ func EnsureSchedule(ctx context.Context, c sdkclient.Client, cfg ScheduleConfig)
 	action := &sdkclient.ScheduleWorkflowAction{
 		Workflow:  cfg.WorkflowName,
 		TaskQueue: cfg.TaskQueue,
+		Args:      cfg.Args,
 	}
 
 	if _, err := handle.Describe(ctx); err == nil {

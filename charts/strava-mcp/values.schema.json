@@ -41,6 +41,13 @@
         "databaseUrl": { "type": "string" }
       }
     },
+    "athlete": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "integer", "minimum": 0, "description": "Strava athlete ID to sync (required when temporalWorker.enabled)." }
+      }
+    },
     "auth": {
       "type": "object",
       "description": "Strava credentials and the rotating token set live in a pre-created Secret excluded from GitOps (PLAN.md §3.2/§3.3). Plaintext token/credential fields are rejected by this schema on purpose.",

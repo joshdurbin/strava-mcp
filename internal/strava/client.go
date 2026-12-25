@@ -22,7 +22,10 @@ const (
 
 // Activity represents a Strava activity from the API
 type Activity struct {
-	ID                 int64     `json:"id"`
+	ID      int64 `json:"id"`
+	Athlete struct {
+		ID int64 `json:"id"`
+	} `json:"athlete"`
 	Name               string    `json:"name"`
 	Distance           float64   `json:"distance"`
 	MovingTime         int       `json:"moving_time"`
@@ -315,6 +318,94 @@ type ProgressCallback func(result FetchResult)
 // workflows can drive paging themselves and commit per page (PLAN.md §4.1).
 func (c *Client) FetchActivitiesPage(ctx context.Context, page int, afterEpoch int64) ([]Activity, RateLimitInfo, error) {
 	return c.fetchActivitiesPage(ctx, page, afterEpoch)
+}
+
+// Athlete is the subset of the /athlete response used to pin the sync to the
+// configured athlete.
+type Athlete struct {
+	ID                    int64   `json:"id"`
+	Username              string  `json:"username"`
+	Firstname             string  `json:"firstname"`
+	Lastname              string  `json:"lastname"`
+	City                  string  `json:"city,omitempty"`
+	State                 string  `json:"state,omitempty"`
+	Country               string  `json:"country,omitempty"`
+	Sex                   string  `json:"sex,omitempty"`
+	Weight                float64 `json:"weight,omitempty"` // kg
+	FTP                   int     `json:"ftp,omitempty"`
+	MeasurementPreference string  `json:"measurement_preference,omitempty"`
+	CreatedAt             string  `json:"created_at,omitempty"`
+}
+
+// ActivityTotals is one of Strava's pre-computed totals blocks.
+type ActivityTotals struct {
+	Count            int     `json:"count"`
+	Distance         float64 `json:"distance"`
+	MovingTime       int     `json:"moving_time"`
+	ElapsedTime      int     `json:"elapsed_time"`
+	ElevationGain    float64 `json:"elevation_gain"`
+	AchievementCount int     `json:"achievement_count,omitempty"`
+}
+
+// AthleteStats is the /athletes/{id}/stats response.
+type AthleteStats struct {
+	BiggestRideDistance       float64        `json:"biggest_ride_distance"`
+	BiggestClimbElevationGain float64        `json:"biggest_climb_elevation_gain"`
+	RecentRideTotals          ActivityTotals `json:"recent_ride_totals"`
+	RecentRunTotals           ActivityTotals `json:"recent_run_totals"`
+	RecentSwimTotals          ActivityTotals `json:"recent_swim_totals"`
+	YTDRideTotals             ActivityTotals `json:"ytd_ride_totals"`
+	YTDRunTotals              ActivityTotals `json:"ytd_run_totals"`
+	YTDSwimTotals             ActivityTotals `json:"ytd_swim_totals"`
+	AllRideTotals             ActivityTotals `json:"all_ride_totals"`
+	AllRunTotals              ActivityTotals `json:"all_run_totals"`
+	AllSwimTotals             ActivityTotals `json:"all_swim_totals"`
+}
+
+// FetchAthleteStats returns Strava's totals for the athlete (recent, YTD, all-time).
+func (c *Client) FetchAthleteStats(ctx context.Context, athleteID int64) (AthleteStats, RateLimitInfo, error) {
+	resp, rateLimit, err := c.do(ctx, fmt.Sprintf("%s/athletes/%d/stats", c.baseURL, athleteID))
+	if err != nil {
+		return AthleteStats{}, RateLimitInfo{}, err
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusTooManyRequests:
+		return AthleteStats{}, rateLimit, ErrRateLimited
+	default:
+		return AthleteStats{}, rateLimit, &StatusError{StatusCode: resp.StatusCode}
+	}
+
+	var stats AthleteStats
+	if err := json.NewDecoder(resp.Body).Decode(&stats); err != nil {
+		return AthleteStats{}, rateLimit, fmt.Errorf("decoding response: %w", err)
+	}
+	return stats, rateLimit, nil
+}
+
+// FetchAthlete returns the athlete that owns the access token.
+func (c *Client) FetchAthlete(ctx context.Context) (Athlete, RateLimitInfo, error) {
+	resp, rateLimit, err := c.do(ctx, c.baseURL+"/athlete")
+	if err != nil {
+		return Athlete{}, RateLimitInfo{}, err
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusTooManyRequests:
+		return Athlete{}, rateLimit, ErrRateLimited
+	default:
+		return Athlete{}, rateLimit, &StatusError{StatusCode: resp.StatusCode}
+	}
+
+	var athlete Athlete
+	if err := json.NewDecoder(resp.Body).Decode(&athlete); err != nil {
+		return Athlete{}, rateLimit, fmt.Errorf("decoding response: %w", err)
+	}
+	return athlete, rateLimit, nil
 }
 
 // FetchAllActivities fetches all activities from the authenticated user's account

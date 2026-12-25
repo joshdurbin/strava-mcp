@@ -10,6 +10,29 @@ background sync. Designed around the secrets policy in PLAN.md §3.2/§3.3:
   (`postgres.databaseUrl`) or be kept out of GitOps entirely
   (`postgres.existingSecret`).
 
+## Image (GHCR)
+
+`.github/workflows/docker.yml` builds a multi-arch (amd64 + arm64) image and
+pushes it to `ghcr.io/<owner>/strava-mcp` using the built-in `GITHUB_TOKEN`
+(no secrets to configure) on pushes to `main`, the migration branch, and `v*`
+tags. Tags: branch name, git tag, and `sha-<short>`. Pull requests build amd64
+only and do not push.
+
+- Pin `image.tag` to a release tag or `sha-<short>`; the default
+  `IfNotPresent` pull policy will not re-pull a moving tag like `main`.
+- The first push creates the package **private**. Either make it public (GitHub
+  → Packages → strava-mcp → Package settings → Change visibility), or give k3s
+  a read token (a PAT with `read:packages`) and reference it. The pull secret
+  is applied to the server, worker, and migration Job:
+
+```sh
+kubectl create secret docker-registry ghcr-pull \
+  --docker-server=ghcr.io --docker-username=<github-user> \
+  --docker-password=<PAT with read:packages>
+helm upgrade --install strava-mcp charts/strava-mcp ... \
+  --set 'imagePullSecrets[0].name=ghcr-pull'
+```
+
 ## Install
 
 ```sh

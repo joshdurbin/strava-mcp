@@ -3,11 +3,13 @@ package temporal
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	sdkactivity "go.temporal.io/sdk/activity"
 	sdktemporal "go.temporal.io/sdk/temporal"
 
 	"github.com/joshdurbin/strava-mcp/internal/auth"
@@ -23,8 +25,9 @@ import (
 // names registered by worker.RegisterActivity.
 const (
 	ActivityLoadSyncWatermark           = "LoadSyncWatermark"
-	ActivityFetchActivityPage           = "FetchActivityPage"
-	ActivitySaveActivities              = "SaveActivities"
+	ActivitySyncActivityPage            = "SyncActivityPage"
+	ActivityVerifyAthlete               = "VerifyAthlete"
+	ActivitySyncAthleteSnapshot         = "SyncAthleteSnapshot"
 	ActivityCountActivitiesWithoutZones = "CountActivitiesWithoutZones"
 	ActivitySyncZoneBatch               = "SyncZoneBatch"
 	ActivityRefreshTokenIfNeeded        = "RefreshTokenIfNeeded"
@@ -43,6 +46,11 @@ const PremiumRequiredErrorType = "StravaPremiumRequired"
 // fast instead of burning attempts on a permanent error (PLAN.md §4.1).
 const ClientErrorType = "StravaClientError"
 
+// AthleteMismatchErrorType is the non-retryable error type raised when the
+// credentials belong to a different athlete than the configured one. Retrying
+// can never fix it, and syncing would pollute the single-athlete database.
+const AthleteMismatchErrorType = "StravaAthleteMismatch"
+
 // tokenRefreshWindow mirrors the legacy TokenRefresher: refresh when the
 // access token expires within this window.
 const tokenRefreshWindow = 10 * time.Minute
@@ -59,6 +67,10 @@ type ActivityDeps struct {
 	SQL     *sql.DB
 	Storage *auth.Storage
 
+	// AthleteID is the one Strava athlete this deployment syncs. Required:
+	// the worker refuses to sync credentials belonging to anyone else.
+	AthleteID int64
+
 	// SecretRotation configures the §4.3 Kubernetes auth-Secret rotation.
 	// The zero value (Enabled=false) disables it for local development.
 	SecretRotation SecretRotationConfig
@@ -69,13 +81,15 @@ type ActivityDeps struct {
 	NewKubeRuntime func(kube.Config) (*kube.Runtime, error)
 }
 
-// FetchPageResult is the success payload of FetchActivityPage. Quota
-// exhaustion is reported through Deferral (a typed deferred result), not an
-// error, so the workflow can sleep exactly until the budget window resets
-// and retry the same page (PLAN.md §4.2).
-type FetchPageResult struct {
-	Activities []strava.Activity
-	Deferral   *RateLimitDeferral
+// SyncPageResult is the success payload of SyncActivityPage. Only counts
+// cross the activity boundary (never activity bodies), keeping workflow
+// history small. Quota exhaustion is reported through Deferral (a typed
+// deferred result), not an error, so the workflow can sleep exactly until
+// the budget window resets and retry the same page (PLAN.md §4.2).
+type SyncPageResult struct {
+	Fetched  int
+	Saved    int
+	Deferral *RateLimitDeferral
 }
 
 // ZoneBatchResult is the success payload of SyncZoneBatch.
@@ -98,6 +112,7 @@ type Activities struct {
 	lastRateLimit       strava.RateLimitInfo
 	lastRateLimitAt     time.Time
 	zonePremiumRequired bool
+	verifiedToken       string
 
 	kubeOnce sync.Once
 	kubeRT   *kube.Runtime
@@ -122,23 +137,142 @@ func (a *Activities) LoadSyncWatermark(ctx context.Context) (time.Time, error) {
 	return activities[0].StartDate.Time, nil
 }
 
-// FetchActivityPage fetches one page (200 activities) of the athlete's
-// activity list, page being 1-based and afterEpoch filtering activities
-// starting after that Unix epoch (0 = no time filter). Before hitting the
-// API it consults the last rate limit snapshot so we do not burn requests
-// into an exhausted window; after fetching it returns a typed deferral when
-// the response headers show we are approaching either budget.
-func (a *Activities) FetchActivityPage(ctx context.Context, page int, afterEpoch int64) (FetchPageResult, error) {
-	if deferral := a.proactiveDeferral(); deferral != nil {
-		logging.Logger.Info().Str("deferral", deferral.String()).
-			Int("page", page).
-			Msg("activity fetch deferred before request - rate limit budget exhausted")
-		return FetchPageResult{Deferral: deferral}, nil
+// VerifyAthlete confirms the stored credentials belong to the configured
+// athlete. The result is cached per access token so the extra API request is
+// paid once per token rotation, not once per workflow run. A mismatch is a
+// non-retryable error: it is permanent configuration drift, not a transient
+// failure.
+func (a *Activities) VerifyAthlete(ctx context.Context) error {
+	if a.deps.AthleteID <= 0 {
+		return sdktemporal.NewNonRetryableApplicationError("athlete id is not configured", AthleteMismatchErrorType, nil)
 	}
 
 	client, err := a.client()
 	if err != nil {
-		return FetchPageResult{}, fmt.Errorf("obtaining access token: %w", err)
+		return fmt.Errorf("obtaining access token: %w", err)
+	}
+
+	a.mu.Lock()
+	verified := a.verifiedToken == a.clientToken && a.verifiedToken != ""
+	a.mu.Unlock()
+	if verified {
+		return nil
+	}
+
+	if deferral := a.proactiveDeferral(); deferral != nil {
+		// Retryable: the activity retry policy backs off; quota waits
+		// belong to the page activities, but never spend the last request.
+		return fmt.Errorf("verifying athlete deferred: %s", deferral.String())
+	}
+
+	athlete, rateLimit, err := client.FetchAthlete(ctx)
+	a.recordRateLimit(rateLimit)
+	if err != nil {
+		return classifyAPIError(fmt.Errorf("fetching athlete: %w", err))
+	}
+	if athlete.ID != a.deps.AthleteID {
+		return sdktemporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("credentials belong to athlete %d, configured athlete is %d", athlete.ID, a.deps.AthleteID),
+			AthleteMismatchErrorType, nil)
+	}
+
+	a.mu.Lock()
+	a.verifiedToken = a.clientToken
+	a.mu.Unlock()
+	return nil
+}
+
+// rateLimitBufferCopy mirrors the strava package's internal buffer so the
+// activity can distinguish "daily budget truly exhausted" from "approaching".
+const rateLimitBufferCopy = 5
+
+// AthleteSnapshotResult reports whether the snapshot was refreshed. Deferred
+// means the quota budget was tight; the next schedule tick simply tries again
+// (the snapshot is a low-priority, slowly-changing resource).
+type AthleteSnapshotResult struct {
+	Synced   bool
+	Deferral *RateLimitDeferral
+}
+
+// SyncAthleteSnapshot stores the athlete's profile and Strava-computed totals
+// for the MCP server's get_athlete_profile tool. It costs two API requests
+// and doubles as athlete verification: the profile ID must match the
+// configured athlete before anything is written.
+func (a *Activities) SyncAthleteSnapshot(ctx context.Context) (AthleteSnapshotResult, error) {
+	if a.deps.AthleteID <= 0 {
+		return AthleteSnapshotResult{}, sdktemporal.NewNonRetryableApplicationError("athlete id is not configured", AthleteMismatchErrorType, nil)
+	}
+	if deferral := a.proactiveDeferral(); deferral != nil {
+		return AthleteSnapshotResult{Deferral: deferral}, nil
+	}
+
+	client, err := a.client()
+	if err != nil {
+		return AthleteSnapshotResult{}, fmt.Errorf("obtaining access token: %w", err)
+	}
+
+	athlete, rateLimit, err := client.FetchAthlete(ctx)
+	a.recordRateLimit(rateLimit)
+	if errors.Is(err, strava.ErrRateLimited) {
+		return AthleteSnapshotResult{Deferral: a.rateLimitDeferral(rateLimit)}, nil
+	}
+	if err != nil {
+		return AthleteSnapshotResult{}, classifyAPIError(fmt.Errorf("fetching athlete: %w", err))
+	}
+	if athlete.ID != a.deps.AthleteID {
+		return AthleteSnapshotResult{}, sdktemporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("credentials belong to athlete %d, configured athlete is %d", athlete.ID, a.deps.AthleteID),
+			AthleteMismatchErrorType, nil)
+	}
+
+	stats, rateLimit, err := client.FetchAthleteStats(ctx, athlete.ID)
+	a.recordRateLimit(rateLimit)
+	if errors.Is(err, strava.ErrRateLimited) {
+		return AthleteSnapshotResult{Deferral: a.rateLimitDeferral(rateLimit)}, nil
+	}
+	if err != nil {
+		return AthleteSnapshotResult{}, classifyAPIError(fmt.Errorf("fetching athlete stats: %w", err))
+	}
+
+	profileJSON, err := json.Marshal(athlete)
+	if err != nil {
+		return AthleteSnapshotResult{}, fmt.Errorf("encoding athlete profile: %w", err)
+	}
+	statsJSON, err := json.Marshal(stats)
+	if err != nil {
+		return AthleteSnapshotResult{}, fmt.Errorf("encoding athlete stats: %w", err)
+	}
+	if err := a.deps.Queries.UpsertAthleteSnapshot(ctx, db.UpsertAthleteSnapshotParams{
+		AthleteID: athlete.ID,
+		Profile:   profileJSON,
+		Stats:     statsJSON,
+	}); err != nil {
+		return AthleteSnapshotResult{}, fmt.Errorf("saving athlete snapshot: %w", err)
+	}
+	return AthleteSnapshotResult{Synced: true}, nil
+}
+
+// SyncActivityPage fetches one page (200 activities) of the athlete's
+// activity list and upserts it, page being 1-based and afterEpoch filtering
+// activities starting after that Unix epoch (0 = no time filter). Fetch and
+// save share one activity so only counts travel through workflow history.
+// Replays are safe because the upsert is idempotent (PLAN.md §4.1).
+//
+// Before hitting the API it consults the last rate limit snapshot so we do
+// not burn requests into an exhausted window; after fetching it returns a
+// typed deferral when the response headers show we are approaching either
+// budget (the fetched page is still saved).
+func (a *Activities) SyncActivityPage(ctx context.Context, page int, afterEpoch int64) (SyncPageResult, error) {
+	if deferral := a.proactiveDeferral(); deferral != nil {
+		logging.Logger.Info().Str("deferral", deferral.String()).
+			Int("page", page).
+			Msg("activity fetch deferred before request - rate limit budget exhausted")
+		return SyncPageResult{Deferral: deferral}, nil
+	}
+
+	client, err := a.client()
+	if err != nil {
+		return SyncPageResult{}, fmt.Errorf("obtaining access token: %w", err)
 	}
 
 	activities, rateLimit, err := client.FetchActivitiesPage(ctx, page, afterEpoch)
@@ -150,38 +284,32 @@ func (a *Activities) FetchActivityPage(ctx context.Context, page int, afterEpoch
 			logging.Logger.Info().Str("deferral", deferral.String()).
 				Int("page", page).
 				Msg("activity fetch rate limited, deferring")
-			return FetchPageResult{Deferral: deferral}, nil
+			return SyncPageResult{Deferral: deferral}, nil
 		}
-		return FetchPageResult{}, classifyAPIError(fmt.Errorf("fetching activity page %d: %w", page, err))
+		return SyncPageResult{}, classifyAPIError(fmt.Errorf("fetching activity page %d: %w", page, err))
 	}
-
 	observability.ActivitiesFetched.Add(float64(len(activities)))
 
-	result := FetchPageResult{Activities: activities}
+	result := SyncPageResult{Fetched: len(activities)}
+	for _, activity := range activities {
+		if activity.Athlete.ID != 0 && activity.Athlete.ID != a.deps.AthleteID {
+			return result, sdktemporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("activity %d belongs to athlete %d, configured athlete is %d",
+					activity.ID, activity.Athlete.ID, a.deps.AthleteID),
+				AthleteMismatchErrorType, nil)
+		}
+		if err := a.deps.Queries.CreateActivity(ctx, syncsvc.ConvertActivityToParams(activity)); err != nil {
+			return result, fmt.Errorf("saving activity %d (%s): %w", activity.ID, activity.Name, err)
+		}
+		result.Saved++
+		sdkactivity.RecordHeartbeat(ctx, result.Saved)
+	}
+	observability.ActivitiesSaved.Add(float64(result.Saved))
+
 	if deferral := DeferForRateLimit(rateLimit); deferral != nil {
 		result.Deferral = deferral
 	}
 	return result, nil
-}
-
-// rateLimitBufferCopy mirrors the strava package's internal buffer so the
-// activity can distinguish "daily budget truly exhausted" from "approaching".
-const rateLimitBufferCopy = 5
-
-// SaveActivities upserts a fetched page. It fails fast on the first database
-// error: Temporal's activity retry plus the idempotent CreateActivity upsert
-// make a replay safe (PLAN.md §4.1).
-func (a *Activities) SaveActivities(ctx context.Context, activities []strava.Activity) (int, error) {
-	saved := 0
-	for _, activity := range activities {
-		params := syncsvc.ConvertActivityToParams(activity)
-		if err := a.deps.Queries.CreateActivity(ctx, params); err != nil {
-			return saved, fmt.Errorf("saving activity %d (%s): %w", activity.ID, activity.Name, err)
-		}
-		saved++
-	}
-	observability.ActivitiesSaved.Add(float64(saved))
-	return saved, nil
 }
 
 // CountActivitiesWithoutZones reports how many activities still need zone sync.
@@ -218,7 +346,11 @@ func (a *Activities) SyncZoneBatch(ctx context.Context, batchSize int) (ZoneBatc
 	}
 
 	service := syncsvc.NewService(a.deps.Queries, client)
-	synced, err := service.SyncZones(ctx, batchSize, nil)
+	// Heartbeat per activity so a hung batch is detected by HeartbeatTimeout
+	// instead of waiting out StartToCloseTimeout.
+	synced, err := service.SyncZones(ctx, batchSize, func(current, _ int, _ int64) {
+		sdkactivity.RecordHeartbeat(ctx, current)
+	})
 
 	rateLimit := client.GetRateLimit()
 	a.recordRateLimit(rateLimit)
@@ -270,7 +402,7 @@ func (a *Activities) rateLimitDeferral(info strava.RateLimitInfo) *RateLimitDefe
 func classifyAPIError(err error) error {
 	var statusErr *strava.StatusError
 	if errors.As(err, &statusErr) && statusErr.StatusCode >= 400 && statusErr.StatusCode < 500 {
-		return sdktemporal.NewApplicationError(ClientErrorType, err.Error(), true)
+		return sdktemporal.NewNonRetryableApplicationError(err.Error(), ClientErrorType, err)
 	}
 	return err
 }

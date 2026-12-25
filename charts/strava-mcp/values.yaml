@@ -35,6 +35,11 @@ postgres:
   databaseUrlKey: DATABASE_URL
   databaseUrl: ""
 
+# The single Strava athlete this deployment syncs. Required by the worker:
+# credentials (or activities) belonging to any other athlete are rejected.
+athlete:
+  id: 0
+
 auth:
   # Strava credentials + rotating token set live in a PRE-CREATED Secret that
   # is deliberately excluded from GitOps/Helm (PLAN.md §3.2/§3.3). The chart

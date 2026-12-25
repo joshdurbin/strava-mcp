@@ -287,3 +287,14 @@ func envOrDefault(name, fallback string) string {
 	}
 	return fallback
 }
+
+// envInt64OrDefault parses an int64 environment variable, returning the
+// fallback when unset or malformed.
+func envInt64OrDefault(name string, fallback int64) int64 {
+	if value := os.Getenv(name); value != "" {
+		if n, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return n
+		}
+	}
+	return fallback
+}

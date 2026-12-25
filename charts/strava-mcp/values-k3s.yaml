@@ -16,6 +16,16 @@
 
 replicaCount: 1
 
+# Image: published by .github/workflows/docker.yml to GHCR (multi-arch).
+# Pin an immutable tag; a moving tag such as "main" is NOT re-pulled under
+# IfNotPresent. Use a release tag ("v0.1.0") or the commit tag ("sha-1a2b3c4").
+#   image:
+#     tag: sha-1a2b3c4
+# If the GHCR package is private, create a pull secret in the release namespace
+# (see the chart README) and reference it:
+#   imagePullSecrets:
+#     - name: ghcr-pull
+
 server:
   resources:
     requests:

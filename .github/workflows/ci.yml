@@ -20,6 +20,9 @@ jobs:
           cache: true
       - run: go test -timeout 30s ./...
       - run: go vet ./...
+      # Flags non-deterministic code (time, rand, goroutines, map iteration)
+      # inside workflow definitions.
+      - run: go run go.temporal.io/sdk/contrib/tools/workflowcheck@latest ./internal/temporal/...
 
   helm:
     runs-on: ubuntu-latest

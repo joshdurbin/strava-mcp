@@ -104,6 +104,7 @@ func New(queries Querier) *Server {
 	s.registerZoneTools()
 	s.registerProgressTools()
 	s.registerRecordsTools()
+	s.registerAthleteTools()
 
 	logging.Debug("Registering MCP resources")
 	s.registerResources()
@@ -111,7 +112,7 @@ func New(queries Querier) *Server {
 	logging.Debug("Registering MCP prompts")
 	s.registerPrompts()
 
-	logging.Info("MCP server initialized", "tools_registered", 11, "resources_registered", 4, "prompts_registered", 4)
+	logging.Info("MCP server initialized", "tools_registered", 12, "resources_registered", 4, "prompts_registered", 4)
 	return s
 }
 
