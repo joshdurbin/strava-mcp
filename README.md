@@ -71,16 +71,19 @@ Temporal flags (worker + schedule subcommands):
       --temporal-address string      Temporal frontend address (default "localhost:7233", env TEMPORAL_ADDRESS)
       --temporal-namespace string    Temporal namespace (default "default", env TEMPORAL_NAMESPACE)
       --task-queue string            Temporal task queue (default "strava-mcp")
+      --athlete-id int               Strava athlete ID to sync (required for the worker, env STRAVA_MCP_ATHLETE_ID)
 ```
 
 ### Temporal background sync
 
 The server process is read-only: all background work (activity delta sync, zone
 sync, token rotation) runs under Temporal. `temporal worker` polls a Temporal
-task queue and runs `StravaSyncDelta`, `StravaZoneSync`, and
-`StravaTokenRefresh` workflows. Temporal Schedules (not Kubernetes CronJobs)
+task queue and runs `StravaSyncDelta`, `StravaZoneSync`, `StravaAthleteSync`
+(profile + Strava totals), and `StravaTokenRefresh` workflows. The worker
+syncs exactly one athlete (`--athlete-id`) and refuses credentials that belong
+to anyone else. Temporal Schedules (not Kubernetes CronJobs)
 trigger the workflows; `temporal schedule apply` is idempotent and creates or
-updates all three schedules from the `--sync-interval` /
+updates all four schedules from the `--sync-interval` /
 `--token-refresh-interval` flags:
 
 ```bash
@@ -287,6 +290,7 @@ Ask your LLM these questions - the MCP tools will be used automatically:
 | `compare_periods` | Side-by-side comparison of two time periods with percentage changes |
 | `analyze_progress` | Trend detection - answers "Am I getting faster?" |
 | `check_training_load` | Weekly volume analysis - answers "Am I overtraining?" |
+| `get_athlete_profile` | Athlete profile plus Strava's recent / year-to-date / all-time totals (synced every 6h) |
 | `get_personal_records` | Personal bests across categories (fastest, longest, most calories) |
 
 ### Metrics

@@ -73,11 +73,20 @@ kubectl create secret generic strava-mcp-auth \
   `get`+`patch` on that one Secret (`resourceNames`-scoped Role). Disable for
   serve-only releases.
 
+## Install ordering
+
+The migration Job is a `pre-install`/`pre-upgrade` hook, which Helm runs
+before ordinary release resources exist. The ServiceAccount and the
+chart-rendered DB Secret it depends on are therefore hooks too (weight `-10`,
+ahead of the Job). Consequence: those two are not deleted by `helm uninstall`
+(use `postgres.existingSecret` to keep the DB Secret outside the release).
+
 ## Temporal worker & schedules
 
 Background sync runs under Temporal (PLAN.md §4), not in the chart:
 
-1. Set `temporalWorker.enabled=true` (and check `temporalWorker.address` —
+1. Set `athlete.id` (the one Strava athlete to sync; the chart refuses to
+   render the worker without it) and `temporalWorker.enabled=true` (and check `temporalWorker.address` —
    the default is the in-cluster k3s Temporal frontend).
 2. Apply the managed schedules **once** (idempotent; create-or-update):
 
@@ -106,6 +115,7 @@ Background sync runs under Temporal (PLAN.md §4), not in the chart:
 | `image.repository` / `image.tag` / `image.pullPolicy` | ghcr repo / chart appVersion / `IfNotPresent` | Image (multi-arch amd64+arm64). |
 | `serviceAccount.create` / `.name` / `.annotations` | `true` / `""` / `{}` | ServiceAccount (binds the secret-rotator Role). |
 | `postgres.existingSecret` / `databaseUrlKey` / `databaseUrl` | `""` / `DATABASE_URL` / `""` | Chart-managed DB URL, or reference a pre-created Secret. |
+| `athlete.id` | `0` | Strava athlete ID to sync; required when `temporalWorker.enabled`. |
 | `auth.existingSecret` | `""` (→ `<fullname>-auth`) | Pre-created Strava credentials/token Secret (never rendered). |
 | `auth.rotateSecret` | `true` | Grant get+patch RBAC on the auth Secret. |
 | `server.port` / `server.metricsPort` | `8080` / `9090` | MCP HTTP + Prometheus ports. |
