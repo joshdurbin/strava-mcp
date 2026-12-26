@@ -682,6 +682,18 @@ WHERE type = $1 AND start_date >= $2 AND start_date <= $3
 GROUP BY strftime('%Y-W%W', start_date)
 ORDER BY week DESC;
 
+-- Inputs for the fitness/fatigue (load) model: one row per activity.
+-- name: GetLoadInputs :many
+SELECT start_date, moving_time, average_heartrate, type
+FROM activities
+WHERE (type = $1 OR $1 IS NULL)
+  AND start_date >= $2 AND start_date <= $3
+  AND moving_time IS NOT NULL
+ORDER BY start_date;
+
+-- name: GetMaxHeartrate :one
+SELECT COALESCE(MAX(max_heartrate), 0)::float8 AS max_heartrate FROM activities;
+
 -- Flexible activity search with sorting.
 --
 -- The "(col = $N OR $N IS NULL)" operand order is load-bearing: Postgres

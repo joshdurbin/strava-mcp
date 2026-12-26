@@ -28,8 +28,8 @@ func TestRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(tools.Tools); got != 15 {
-		t.Errorf("registered %d tools, want 15 (update New's log line, README, CLAUDE.md)", got)
+	if got := len(tools.Tools); got != 16 {
+		t.Errorf("registered %d tools, want 16 (update New's log line, README, CLAUDE.md)", got)
 	}
 	for _, tool := range tools.Tools {
 		for _, marker := range []string{"Use when", "Parameters", "Returns"} {

@@ -2012,6 +2012,57 @@ func (q *Queries) GetLatestActivityDate(ctx context.Context) (any, error) {
 	return latest_date, err
 }
 
+const getLoadInputs = `-- name: GetLoadInputs :many
+SELECT start_date, moving_time, average_heartrate, type
+FROM activities
+WHERE (type = $1 OR $1 IS NULL)
+  AND start_date >= $2 AND start_date <= $3
+  AND moving_time IS NOT NULL
+ORDER BY start_date
+`
+
+type GetLoadInputsParams struct {
+	Type        sql.NullString `json:"type"`
+	StartDate   sql.NullTime   `json:"start_date"`
+	StartDate_2 sql.NullTime   `json:"start_date_2"`
+}
+
+type GetLoadInputsRow struct {
+	StartDate        sql.NullTime    `json:"start_date"`
+	MovingTime       sql.NullInt64   `json:"moving_time"`
+	AverageHeartrate sql.NullFloat64 `json:"average_heartrate"`
+	Type             sql.NullString  `json:"type"`
+}
+
+// Inputs for the fitness/fatigue (load) model: one row per activity.
+func (q *Queries) GetLoadInputs(ctx context.Context, arg GetLoadInputsParams) ([]GetLoadInputsRow, error) {
+	rows, err := q.db.QueryContext(ctx, getLoadInputs, arg.Type, arg.StartDate, arg.StartDate_2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetLoadInputsRow{}
+	for rows.Next() {
+		var i GetLoadInputsRow
+		if err := rows.Scan(
+			&i.StartDate,
+			&i.MovingTime,
+			&i.AverageHeartrate,
+			&i.Type,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getLongestDistanceActivity = `-- name: GetLongestDistanceActivity :one
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
 WHERE distance IS NOT NULL AND distance > 0
@@ -2146,6 +2197,17 @@ func (q *Queries) GetLongestDurationActivityByType(ctx context.Context, type_ sq
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getMaxHeartrate = `-- name: GetMaxHeartrate :one
+SELECT COALESCE(MAX(max_heartrate), 0)::float8 AS max_heartrate FROM activities
+`
+
+func (q *Queries) GetMaxHeartrate(ctx context.Context) (float64, error) {
+	row := q.db.QueryRowContext(ctx, getMaxHeartrate)
+	var max_heartrate float64
+	err := row.Scan(&max_heartrate)
+	return max_heartrate, err
 }
 
 const getMostCaloriesActivity = `-- name: GetMostCaloriesActivity :one
