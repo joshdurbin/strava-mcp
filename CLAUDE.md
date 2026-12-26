@@ -118,6 +118,6 @@ Strava enforces rate limits (see https://developers.strava.com/docs/rate-limits/
 - `parseRateLimitHeaders()` extracts usage from every API response
 - `timeUntilNext15MinWindow()` calculates time until next 15-min boundary
 - `timeUntilMidnightUTC()` calculates time until daily reset
-- `WaitForRateLimit()` blocks until rate limit window resets
-- Workers check limits before each batch and wait for window resets instead of failing
-- Zone syncer continues syncing across multiple 15-min windows until daily limit approached
+- The client never blocks or retries: a 429 is the typed `ErrRateLimited` (ADR 0003)
+- Activities return a typed `RateLimitDeferral`; workflows sleep until the next 15-minute window or stop for the day at the daily budget
+- Zone sync continues across 15-min windows until the daily limit is approached
