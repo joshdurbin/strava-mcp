@@ -48,6 +48,9 @@ docker-build:
 helm-lint:
 	helm lint charts/strava-mcp
 	helm lint charts/strava-mcp --set temporalWorker.enabled=true --set athlete.id=1
+	helm template t charts/strava-mcp -f charts/strava-mcp/values-k3s.yaml --set athlete.id=1 --set postgres.databaseUrl=postgres://x >/dev/null
+	helm template t charts/strava-mcp --set metrics.serviceMonitor.enabled=true --set temporalWorker.enabled=true --set athlete.id=1 >/dev/null
+	@if helm template t charts/strava-mcp --set temporalWorker.enabled=true >/dev/null 2>&1; then echo "worker without athlete.id must fail"; exit 1; fi
 
 helm-template:
 	helm template strava-mcp charts/strava-mcp

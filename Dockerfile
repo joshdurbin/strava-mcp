@@ -13,5 +13,6 @@ WORKDIR /
 COPY --from=build /out/strava-mcp /strava-mcp
 COPY sql /sql
 
-USER nonroot:nonroot
+# Numeric: the kubelet cannot verify runAsNonRoot for a named user.
+USER 65532:65532
 ENTRYPOINT ["/strava-mcp"]

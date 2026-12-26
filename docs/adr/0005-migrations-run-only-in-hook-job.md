@@ -8,7 +8,7 @@ serve and worker initially ran goose on startup (and a `--skip-migrations` flag 
 
 ## Decision
 
-`strava-mcp migrate up` is the only role that changes the schema. In Kubernetes it is a Helm `pre-install,pre-upgrade` hook Job, so the new schema is in place before the new serve/worker pods roll; the ServiceAccount and chart-rendered DB Secret it needs are earlier-weight hooks. goose runs under a Postgres session advisory lock so overlapping runs serialize. `serve`, `temporal worker`, and `auth bootstrap` call `EnsureSchemaCurrent` and exit with an error naming `migrate up` if migrations are pending. `--skip-migrations` was removed.
+`strava-mcp migrate up` is the only role that changes the schema. In Kubernetes it is a Helm `pre-install,pre-upgrade` hook Job, so the new schema is in place before the new serve/worker pods roll; the chart-rendered DB Secret it needs is an earlier-weight hook (the Job mounts no ServiceAccount token). goose runs under a Postgres session advisory lock so overlapping runs serialize. `serve`, `temporal worker`, and `auth bootstrap` call `EnsureSchemaCurrent` and exit with an error naming `migrate up` if migrations are pending. `--skip-migrations` was removed.
 
 ## Consequences
 

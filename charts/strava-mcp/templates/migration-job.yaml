@@ -18,7 +18,9 @@ spec:
         app.kubernetes.io/component: migration
     spec:
       restartPolicy: OnFailure
-      serviceAccountName: {{ include "strava-mcp.serviceAccountName" . }}
+      # Needs no Kubernetes API access: no ServiceAccount token, and not the
+      # chart ServiceAccount (which is bound to the auth-Secret Role).
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

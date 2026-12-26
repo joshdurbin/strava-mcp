@@ -201,8 +201,8 @@ start only after it succeeds.
 The chart creates:
 
 - a server Deployment for MCP HTTP/SSE
-- a pre-install/pre-upgrade migration Job (plus the ServiceAccount and chart-rendered DB
-  Secret it needs, as earlier hooks; see the chart README)
+- a pre-install/pre-upgrade migration Job (plus the chart-rendered DB Secret it needs,
+  as an earlier hook; see the chart README)
 - a Service exposing `http` and `metrics` ports
 - optional Ingress and ServiceMonitor
 - optional Temporal worker Deployment (`temporalWorker.enabled`; start it and

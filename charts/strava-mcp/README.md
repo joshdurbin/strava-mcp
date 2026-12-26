@@ -14,9 +14,9 @@ background sync. Designed around the secrets policy in ADR 0004/0013:
 
 `.github/workflows/docker.yml` builds a multi-arch (amd64 + arm64) image and
 pushes it to `ghcr.io/<owner>/strava-mcp` using the built-in `GITHUB_TOKEN`
-(no secrets to configure) on pushes to `main`, the migration branch, and `v*`
-tags. Tags: branch name, git tag, and `sha-<short>`. Pull requests build amd64
-only and do not push.
+(no secrets to configure) on pushes to `main` and `v*` tags. Tags: branch name, git tag (`v0.1.0`),
+the bare version (`0.1.0`, which is the chart's default `image.tag`), and
+`sha-<short>`. Pull requests build amd64 only and do not push.
 
 - Pin `image.tag` to a release tag or `sha-<short>`; the default
   `IfNotPresent` pull policy will not re-pull a moving tag like `main`.
@@ -45,7 +45,9 @@ helm upgrade --install strava-mcp charts/strava-mcp \
 For the Pi k3s cluster use the bundled profile:
 
 ```sh
-helm upgrade --install strava-mcp charts/strava-mcp -f charts/strava-mcp/values-k3s.yaml
+helm upgrade --install strava-mcp charts/strava-mcp -f charts/strava-mcp/values-k3s.yaml \
+  --set athlete.id=<your-strava-athlete-id> \
+  --set image.tag=sha-<short-commit>
 ```
 
 ## Pre-created auth Secret (runbook)
@@ -82,12 +84,13 @@ kubectl create secret generic strava-mcp-auth \
 ## Install ordering
 
 The migration Job is a `pre-install`/`pre-upgrade` hook, which Helm runs
-before ordinary release resources exist. The ServiceAccount and the
-chart-rendered DB Secret it depends on are therefore hooks too (weight `-10`,
-ahead of the Job). `serve` and `temporal worker` never migrate; they exit with a
+before ordinary release resources exist. The chart-rendered DB Secret it
+depends on is therefore a hook too (weight `-10`, ahead of the Job). The Job
+needs no ServiceAccount: it and `serve` mount no API token, and only the worker
+uses the chart ServiceAccount (the one bound to the auth-Secret Role). `serve` and `temporal worker` never migrate; they exit with a
 clear error if the schema is behind, so the hook Job is the single place the
-schema changes. Consequence: those two are not deleted by `helm uninstall`
-(use `postgres.existingSecret` to keep the DB Secret outside the release).
+schema changes. Consequence: the DB Secret is not deleted by `helm uninstall`
+(use `postgres.existingSecret` to keep it outside the release).
 
 ## Temporal worker & schedules
 
@@ -121,7 +124,7 @@ Background sync runs under Temporal (ADR 0002), not in the chart:
 | --- | --- | --- |
 | `replicaCount` | `1` | Server replicas. |
 | `image.repository` / `image.tag` / `image.pullPolicy` | ghcr repo / chart appVersion / `IfNotPresent` | Image (multi-arch amd64+arm64). |
-| `serviceAccount.create` / `.name` / `.annotations` | `true` / `""` / `{}` | ServiceAccount (binds the secret-rotator Role). |
+| `serviceAccount.create` / `.name` / `.annotations` | `true` / `""` / `{}` | ServiceAccount used by the worker only (binds the secret-rotator Role). |
 | `postgres.existingSecret` / `databaseUrlKey` / `databaseUrl` | `""` / `DATABASE_URL` / `""` | Chart-managed DB URL, or reference a pre-created Secret. |
 | `athlete.id` | `0` | Strava athlete ID to sync; required when `temporalWorker.enabled`. |
 | `auth.existingSecret` | `""` (→ `<fullname>-auth`) | Pre-created Strava credentials/token Secret (never rendered). |

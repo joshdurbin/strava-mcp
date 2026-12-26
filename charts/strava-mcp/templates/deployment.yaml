@@ -19,7 +19,9 @@ spec:
       annotations:
         {{- toYaml .Values.podAnnotations | nindent 8 }}
     spec:
-      serviceAccountName: {{ include "strava-mcp.serviceAccountName" . }}
+      # serve is credential-free (ADR 0013): no API token, and not the chart
+      # ServiceAccount that is bound to the auth-Secret Role.
+      automountServiceAccountToken: false
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:

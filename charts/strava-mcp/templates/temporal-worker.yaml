@@ -7,7 +7,7 @@ Disabled by default; enable at the cutover (§6.4) and run
 Secrets (ADR 0004/0013): the DB URL is a projected file under /run/secrets. The
 Strava credentials are NOT mounted: the worker reads and rotates the
 pre-created auth Secret named by --auth-secret through the Kubernetes API. It
-is the only workload with access to that Secret (get+patch Role in
+is the only workload with access to that Secret (serve and the migration Job mount no ServiceAccount token) (get+patch Role in
 secret-rotator-rbac.yaml, rendered whenever the worker is enabled).
 */ -}}
 {{- if .Values.temporalWorker.enabled }}
