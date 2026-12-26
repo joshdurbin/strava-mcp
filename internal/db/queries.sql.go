@@ -215,15 +215,6 @@ func (q *Queries) CreateZoneBucket(ctx context.Context, arg CreateZoneBucketPara
 	return err
 }
 
-const deleteAuthConfig = `-- name: DeleteAuthConfig :exec
-DELETE FROM auth_config WHERE id = 1
-`
-
-func (q *Queries) DeleteAuthConfig(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, deleteAuthConfig)
-	return err
-}
-
 const deleteZoneBucketsForActivityZone = `-- name: DeleteZoneBucketsForActivityZone :exec
 DELETE FROM zone_buckets WHERE activity_zone_id = $1
 `
@@ -803,26 +794,6 @@ func (q *Queries) GetAthleteSnapshot(ctx context.Context) (GetAthleteSnapshotRow
 		&i.Profile,
 		&i.Stats,
 		&i.SyncedAt,
-	)
-	return i, err
-}
-
-const getAuthConfig = `-- name: GetAuthConfig :one
-SELECT id, client_id, client_secret, access_token, refresh_token, expires_at, created_at, updated_at FROM auth_config WHERE id = 1
-`
-
-func (q *Queries) GetAuthConfig(ctx context.Context) (AuthConfig, error) {
-	row := q.db.QueryRowContext(ctx, getAuthConfig)
-	var i AuthConfig
-	err := row.Scan(
-		&i.ID,
-		&i.ClientID,
-		&i.ClientSecret,
-		&i.AccessToken,
-		&i.RefreshToken,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -3011,39 +2982,6 @@ func (q *Queries) GetZoneBuckets(ctx context.Context, activityZoneID int64) ([]Z
 	return items, nil
 }
 
-const saveAuthConfig = `-- name: SaveAuthConfig :exec
-
-INSERT INTO auth_config (id, client_id, client_secret, access_token, refresh_token, expires_at, updated_at)
-VALUES (1, $1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
-ON CONFLICT(id) DO UPDATE SET
-    client_id = excluded.client_id,
-    client_secret = excluded.client_secret,
-    access_token = excluded.access_token,
-    refresh_token = excluded.refresh_token,
-    expires_at = excluded.expires_at,
-    updated_at = CURRENT_TIMESTAMP
-`
-
-type SaveAuthConfigParams struct {
-	ClientID     string         `json:"client_id"`
-	ClientSecret string         `json:"client_secret"`
-	AccessToken  sql.NullString `json:"access_token"`
-	RefreshToken sql.NullString `json:"refresh_token"`
-	ExpiresAt    sql.NullInt64  `json:"expires_at"`
-}
-
-// Auth config queries
-func (q *Queries) SaveAuthConfig(ctx context.Context, arg SaveAuthConfigParams) error {
-	_, err := q.db.ExecContext(ctx, saveAuthConfig,
-		arg.ClientID,
-		arg.ClientSecret,
-		arg.AccessToken,
-		arg.RefreshToken,
-		arg.ExpiresAt,
-	)
-	return err
-}
-
 const searchActivities = `-- name: SearchActivities :many
 
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
@@ -3375,26 +3313,6 @@ func (q *Queries) SearchActivitiesBySpeed(ctx context.Context, arg SearchActivit
 		return nil, err
 	}
 	return items, nil
-}
-
-const updateTokens = `-- name: UpdateTokens :exec
-UPDATE auth_config SET
-    access_token = $1,
-    refresh_token = $2,
-    expires_at = $3,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = 1
-`
-
-type UpdateTokensParams struct {
-	AccessToken  sql.NullString `json:"access_token"`
-	RefreshToken sql.NullString `json:"refresh_token"`
-	ExpiresAt    sql.NullInt64  `json:"expires_at"`
-}
-
-func (q *Queries) UpdateTokens(ctx context.Context, arg UpdateTokensParams) error {
-	_, err := q.db.ExecContext(ctx, updateTokens, arg.AccessToken, arg.RefreshToken, arg.ExpiresAt)
-	return err
 }
 
 const upsertAthleteSnapshot = `-- name: UpsertAthleteSnapshot :exec

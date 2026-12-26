@@ -2,7 +2,6 @@ package temporal
 
 import (
 	"errors"
-	"fmt"
 	"time"
 
 	sdktemporal "go.temporal.io/sdk/temporal"
@@ -68,23 +67,14 @@ func zoneActivityOptions() workflow.ActivityOptions {
 	return opts
 }
 
-// tokenRotationActivityOptions bounds the token rotation activity. The
-// activity may block up to the §3.4 projection budget (150s) waiting for
-// the kubelet to project rotated tokens, plus the Strava refresh call and
-// one Secret-patch retry, so StartToClose must exceed ProjectionPollBudget.
+// tokenRotationActivityOptions bounds the token rotation activity: one
+// Strava refresh plus one Secret read/patch, so a short timeout is plenty.
 func tokenRotationActivityOptions() workflow.ActivityOptions {
 	opts := defaultActivityOptions()
-	opts.StartToCloseTimeout = 4 * time.Minute
-	opts.ScheduleToCloseTimeout = 10 * time.Minute
+	opts.StartToCloseTimeout = 1 * time.Minute
+	opts.ScheduleToCloseTimeout = 5 * time.Minute
 	return opts
 }
-
-// maxRotationDeferrals caps the workflow-level deferral loop (§4.3): each
-// cycle re-runs the rotation activity after sleeping its Pending.Wait. The
-// activity defers (success payload) when the Secret patch keeps conflicting
-// or the projected file has not caught up; a persistent condition should
-// fail the run so the schedule surfaces it instead of looping forever.
-const maxRotationDeferrals = 10
 
 // SyncDeltaInput carries the paging cursor across ContinueAsNew boundaries.
 // The zero value (what the schedule starts the workflow with) means "begin a
@@ -318,47 +308,14 @@ func AthleteSyncWorkflow(ctx workflow.Context) error {
 	return nil
 }
 
-// TokenRefreshWorkflow mirrors the legacy TokenRefresher tick: refresh the
-// stored tokens when the access token expires within 10 minutes, reconcile
-// the projected auth Secret, and wait for the projection to catch up
-// (PLAN.md §4.3). On Postgres the rotation is serialized with an advisory
-// lock. Secret-patch conflicts and slow projections come back as typed
-// pending results: the workflow sleeps exactly Wait and re-runs the
-// idempotent activity, up to maxRotationDeferrals cycles.
+// TokenRefreshWorkflow refreshes the stored Strava tokens when the access
+// token is close to expiry. Transient failures retry under the activity
+// policy; a rejected refresh token is non-retryable and fails the run so the
+// need to re-bootstrap is visible.
 func TokenRefreshWorkflow(ctx workflow.Context) error {
-	logger := workflow.GetLogger(ctx)
 	actx := workflow.WithActivityOptions(ctx, tokenRotationActivityOptions())
-
-	for attempt := 1; ; attempt++ {
-		var result TokenRefreshResult
-		if err := workflow.ExecuteActivity(actx, ActivityRefreshTokenIfNeeded).Get(ctx, &result); err != nil {
-			return err
-		}
-
-		if result.Pending == nil {
-			if attempt > 1 {
-				logger.Info("token rotation completed after deferrals",
-					"attempts", attempt,
-					"refreshed", result.Refreshed,
-					"secret_patched", result.SecretPatched)
-			}
-			return nil
-		}
-
-		if attempt >= maxRotationDeferrals {
-			return sdktemporal.NewNonRetryableApplicationError(
-				fmt.Sprintf("token rotation still pending after %d attempts: %s", attempt, result.Pending.Reason),
-				"TokenRotationPending", nil)
-		}
-
-		logger.Info("token rotation pending, deferring",
-			"attempt", attempt,
-			"reason", result.Pending.Reason,
-			"wait_seconds", int(result.Pending.Wait.Seconds()))
-		if err := workflow.Sleep(ctx, result.Pending.Wait); err != nil {
-			return err
-		}
-	}
+	var result TokenRefreshResult
+	return workflow.ExecuteActivity(actx, ActivityRefreshTokenIfNeeded).Get(ctx, &result)
 }
 
 // recordSyncRun emits the legacy SyncRuns/SyncDuration/LastSuccessfulSync

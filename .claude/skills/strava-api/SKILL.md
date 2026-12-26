@@ -23,8 +23,8 @@ Official docs: https://developers.strava.com/docs/ (reference) and /docs/rate-li
 
 ## Auth
 - Scope requested: `activity:read_all` (private activities included). Changing scopes means every user must re-run `auth bootstrap`.
-- Access tokens last ~6 hours. **Refresh tokens rotate**: every refresh returns a new refresh token, and using a consumed one invalidates the pair. Hence one rotator only (advisory lock), DB write before the Secret patch, and never "retry" a refresh blindly (ADR 0004).
-- Client ID/secret and the three token values come from the pre-created auth Secret; the DB is canonical for rotated values.
+- Access tokens last ~6 hours. **Refresh tokens rotate**: every refresh returns a new refresh token, and using a consumed one invalidates the pair. Hence one rotator only (advisory lock), save the new set to the Secret immediately after refreshing, and never "retry" a refresh blindly (ADR 0013).
+- Client ID/secret and the three token values live only in the pre-created auth Secret (never in Postgres, ADR 0013). The worker reads them through the Kubernetes API and writes rotated tokens back with a generation test-and-set; `data` values are base64 on the wire.
 
 ## Response quirks
 - 402 on zones = no Strava Summit: `ErrPremiumRequired`, sticky for the worker's life; the workflow stops zone sync (non-retryable semantics).

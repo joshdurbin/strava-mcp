@@ -10,7 +10,7 @@ Secrets (PLAN.md §3.2/§3.3):
     postgres.existingSecret.
   - Strava credentials + rotating token set: PRE-CREATED Secret
     {{ default (printf "%s-auth" (include "strava-mcp.fullname" .)) .Values.auth.existingSecret }}
-    (excluded from GitOps on purpose; the worker rotates tokens against it).
+    (excluded from GitOps on purpose; the worker reads and rotates it through the Kubernetes API).
     Required keys: STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET, STRAVA_ACCESS_TOKEN,
     STRAVA_REFRESH_TOKEN, STRAVA_TOKEN_EXPIRES_AT.
 

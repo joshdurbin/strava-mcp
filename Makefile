@@ -10,7 +10,7 @@ test-cover:
 	go test -timeout 30s -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out
 
-# Postgres-backed tests (auth storage, sync service, migrations). They skip unless
+# Postgres-backed tests (sync service, migrations). They skip unless
 # STRAVA_MCP_TEST_DATABASE_URL is set, so plain `make test` and CI need no
 # database. Requires a reachable Postgres; e.g.:
 #   docker run -d --name strava-mcp-pgtest -e POSTGRES_PASSWORD=pgtest \
@@ -18,7 +18,7 @@ test-cover:
 #   make test-postgres
 test-postgres:
 	STRAVA_MCP_TEST_DATABASE_URL=$${STRAVA_MCP_TEST_DATABASE_URL:-postgres://postgres:pgtest@localhost:55432/strava_mcp_test?sslmode=disable} \
-		go test -timeout 120s ./internal/auth/ ./internal/sync/ ./internal/db/ -v
+		go test -timeout 120s ./internal/sync/ ./internal/db/ -v
 
 # Same database, plus the build-tagged sync integration suite.
 test-integration:

@@ -68,15 +68,15 @@ on a dedicated worker deployment (PLAN.md §4-§5).
 - Run `make generate` after modifying SQL files
 
 **Strava Integration** (`internal/strava/`, `internal/auth/`, `internal/sync/`)
-- `internal/auth/storage.go` - token/config persistence; OAuth flow in `oauth.go`
-  (workstation-only `auth bootstrap`, patches the auth Secret when asked)
+- `internal/auth/` - `TokenStore` (Kubernetes Secret via `KubeStore`, local dir via `DirStore`) and `Manager` (valid access token, single-rotator refresh); OAuth flow in `oauth.go`
+  (workstation-only `auth bootstrap` writes to the Secret or a local dir, never the database)
 - API client with retry/backoff and rate limit handling (`internal/strava/client.go`)
 - `internal/sync/sync.go` - sync service used by the Temporal activities
 - `internal/kube/` - auth Secret patching (JSON Patch with generation annotation)
 
 **Observability & Config** (`internal/observability/`, `internal/logging/`, `internal/cmd/secrets.go`)
 - Prometheus metrics (`strava_mcp_*`), HTTP request instrumentation; Temporal SDK metrics via `internal/observability/temporal_metrics.go` (worker only)
-- Secrets: projected files under `/run/secrets` → env fallback (PLAN.md §3.2/§3.3)
+- DB URL: projected file under `/run/secrets` → env fallback; Strava credentials: the auth Secret via the Kubernetes API (ADR 0013)
 
 **Single athlete**: the worker requires `--athlete-id` / `STRAVA_MCP_ATHLETE_ID` (chart: `athlete.id`).
 `VerifyAthlete` (cached per access token) runs first in the sync workflows and fails non-retryably
@@ -93,14 +93,15 @@ CI runs `workflowcheck` over `internal/temporal`; workflow tests live in `workfl
 2. Worker authenticates from the auth Secret (env from Secret) or the database
 3. Temporal schedules trigger delta sync, zone sync, and token refresh workflows
 4. Sync writes land in Postgres; MCP server reads them (stateless, no sync of its own)
-5. Token rotation patches the auth Secret first; DB credentials update only on success
+5. Token rotation: one rotator (Postgres advisory lock) refreshes with Strava and writes the new set back to the auth Secret with a generation test-and-set; credentials are never stored in Postgres
 
 ### Secrets Policy (PLAN.md §3.2/§3.3)
 
 - Database URL: chart-rendered Secret (`strava-mcp-db`) or pre-existing (`postgres.existingSecret`)
-- Strava credentials + tokens: pre-created `strava-mcp-auth` Secret, never rendered
-  from values; the worker rotates tokens in place via JSON Patch
-- The auth Secret has get+patch permissions for the worker ServiceAccount (`auth.rotateSecret`)
+- Strava credentials + tokens: pre-created `strava-mcp-auth` Secret, never rendered from values,
+  never mounted into pods, never stored in Postgres; the worker reads it through the Kubernetes API
+  and rotates tokens in place via JSON Patch (ADR 0013)
+- The worker ServiceAccount gets get+patch on that one Secret (rendered whenever the worker is enabled)
 
 ### Strava API Rate Limits
 

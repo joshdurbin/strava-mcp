@@ -11,10 +11,10 @@ import (
 
 	sdkactivity "go.temporal.io/sdk/activity"
 	sdktemporal "go.temporal.io/sdk/temporal"
+	"golang.org/x/oauth2"
 
 	"github.com/joshdurbin/strava-mcp/internal/auth"
 	"github.com/joshdurbin/strava-mcp/internal/db"
-	"github.com/joshdurbin/strava-mcp/internal/kube"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	"github.com/joshdurbin/strava-mcp/internal/observability"
 	"github.com/joshdurbin/strava-mcp/internal/strava"
@@ -61,24 +61,16 @@ const tokenAdvisoryLockKey int64 = 0x537472617661 // "Strava"
 
 // ActivityDeps bundles everything the activity implementations need.
 type ActivityDeps struct {
-	// Queries runs the sqlc-generated database queries; SQL is the same
-	// pool exposed for the advisory-lock session pinning (§4.3).
+	// Queries runs the sqlc-generated database queries.
 	Queries *db.Queries
-	SQL     *sql.DB
-	Storage *auth.Storage
+
+	// Auth hands out access tokens and rotates them. Credentials live in the
+	// Kubernetes auth Secret (or a local directory), never in Postgres.
+	Auth *auth.Manager
 
 	// AthleteID is the one Strava athlete this deployment syncs. Required:
 	// the worker refuses to sync credentials belonging to anyone else.
 	AthleteID int64
-
-	// SecretRotation configures the §4.3 Kubernetes auth-Secret rotation.
-	// The zero value (Enabled=false) disables it for local development.
-	SecretRotation SecretRotationConfig
-
-	// NewKubeRuntime overrides how the kube.Runtime is constructed
-	// (tests inject a Runtime pointed at a fake API server). Nil means
-	// kube.New with the configured namespace/API server.
-	NewKubeRuntime func(kube.Config) (*kube.Runtime, error)
 }
 
 // SyncPageResult is the success payload of SyncActivityPage. Only counts
@@ -113,10 +105,6 @@ type Activities struct {
 	lastRateLimitAt     time.Time
 	zonePremiumRequired bool
 	verifiedToken       string
-
-	kubeOnce sync.Once
-	kubeRT   *kube.Runtime
-	kubeErr  error
 }
 
 // NewActivities creates the activity implementation for worker registration.
@@ -147,7 +135,7 @@ func (a *Activities) VerifyAthlete(ctx context.Context) error {
 		return sdktemporal.NewNonRetryableApplicationError("athlete id is not configured", AthleteMismatchErrorType, nil)
 	}
 
-	client, err := a.client()
+	client, err := a.client(ctx)
 	if err != nil {
 		return fmt.Errorf("obtaining access token: %w", err)
 	}
@@ -206,7 +194,7 @@ func (a *Activities) SyncAthleteSnapshot(ctx context.Context) (AthleteSnapshotRe
 		return AthleteSnapshotResult{Deferral: deferral}, nil
 	}
 
-	client, err := a.client()
+	client, err := a.client(ctx)
 	if err != nil {
 		return AthleteSnapshotResult{}, fmt.Errorf("obtaining access token: %w", err)
 	}
@@ -270,7 +258,7 @@ func (a *Activities) SyncActivityPage(ctx context.Context, page int, afterEpoch 
 		return SyncPageResult{Deferral: deferral}, nil
 	}
 
-	client, err := a.client()
+	client, err := a.client(ctx)
 	if err != nil {
 		return SyncPageResult{}, fmt.Errorf("obtaining access token: %w", err)
 	}
@@ -340,7 +328,7 @@ func (a *Activities) SyncZoneBatch(ctx context.Context, batchSize int) (ZoneBatc
 		return ZoneBatchResult{Deferral: deferral}, nil
 	}
 
-	client, err := a.client()
+	client, err := a.client(ctx)
 	if err != nil {
 		return ZoneBatchResult{}, fmt.Errorf("obtaining access token: %w", err)
 	}
@@ -407,97 +395,56 @@ func classifyAPIError(err error) error {
 	return err
 }
 
-// RefreshTokenIfNeeded refreshes the stored Strava tokens when the access
-// token expires within 10 minutes (matching the legacy TokenRefresher), then
-// reconciles the projected auth Secret with the canonical database tokens
-// (PLAN.md §4.3). On Postgres the rotation is serialized with a session
-// advisory lock held on a pinned connection, so concurrent worker replicas
-// cannot rotate twice.
-//
-// Secret reconciliation runs after the lock is released: the database is the
-// canonical store, and the Secret patch carries its own test predicate on
-// the generation annotation, so the (potentially slow) projection wait must
-// not hold the rotation lock.
+// RefreshTokenIfNeeded refreshes the Strava tokens when the access token
+// expires within the refresh window and writes the rotated set back to the
+// auth Secret (ADR 0013). A Postgres advisory lock (taken by the Manager's
+// Locker) keeps one rotator across worker replicas: Strava invalidates a
+// consumed refresh token, so two concurrent refreshes would break the pair.
 func (a *Activities) RefreshTokenIfNeeded(ctx context.Context) (TokenRefreshResult, error) {
-	result := TokenRefreshResult{}
-	var refreshed bool
-	acquired, err := withAdvisoryLock(ctx, a.deps.SQL, tokenAdvisoryLockKey, func() error {
-		tokens, err := a.deps.Storage.LoadTokens()
-		if err != nil {
-			return fmt.Errorf("loading tokens for refresh check: %w", err)
-		}
-
-		expiresAt := time.Unix(tokens.ExpiresAt, 0)
-		if time.Until(expiresAt) >= tokenRefreshWindow {
-			logging.Logger.Debug().Dur("expires_in", time.Until(expiresAt).Round(time.Second)).Msg("token still valid")
-			return nil
-		}
-
-		clientConfig, err := a.deps.Storage.LoadClientConfig()
-		if err != nil {
-			return fmt.Errorf("loading client config for refresh: %w", err)
-		}
-
-		newTokens, err := auth.RefreshAccessToken(clientConfig.ClientID, clientConfig.ClientSecret, tokens.RefreshToken)
-		if err != nil {
-			observability.TokenRefreshes.WithLabelValues("error").Inc()
-			return fmt.Errorf("refreshing token: %w", err)
-		}
-
-		if err := a.deps.Storage.SaveTokens(newTokens); err != nil {
-			observability.TokenRefreshes.WithLabelValues("error").Inc()
-			return fmt.Errorf("saving refreshed tokens: %w", err)
-		}
-
-		observability.TokenRefreshes.WithLabelValues("success").Inc()
-		logging.Logger.Info().
-			Str("new_expires_at", time.Unix(newTokens.ExpiresAt, 0).Format(time.RFC3339)).
-			Msg("token refreshed successfully")
-		refreshed = true
-		return nil
-	})
+	refreshed, acquired, err := a.deps.Auth.RefreshIfNeeded(ctx, tokenRefreshWindow)
 	if err != nil {
-		return result, err
+		observability.TokenRefreshes.WithLabelValues("error").Inc()
+		if errors.Is(err, auth.ErrSaveFailed) {
+			// Strava accepted the refresh but the new set was not stored: the
+			// old refresh token may be consumed. Surface loudly.
+			observability.SecretRotations.WithLabelValues("error").Inc()
+			logging.Logger.Error().Err(err).Msg("refreshed tokens could not be saved; re-run `auth bootstrap` if the next refresh is rejected")
+			return TokenRefreshResult{}, err
+		}
+		var retrieveErr *oauth2.RetrieveError
+		if errors.As(err, &retrieveErr) && retrieveErr.Response != nil &&
+			retrieveErr.Response.StatusCode >= 400 && retrieveErr.Response.StatusCode < 500 {
+			// Strava rejected the refresh token: permanent until re-bootstrap.
+			return TokenRefreshResult{}, sdktemporal.NewNonRetryableApplicationError(
+				"strava rejected the refresh token; run `strava-mcp auth bootstrap`", ClientErrorType, err)
+		}
+		return TokenRefreshResult{}, err
 	}
 	if !acquired {
 		logging.Logger.Info().Msg("token refresh skipped - another worker holds the rotation lock")
-		return result, nil
+		return TokenRefreshResult{}, nil
 	}
-	result.Refreshed = refreshed
+	if refreshed {
+		observability.TokenRefreshes.WithLabelValues("success").Inc()
+		observability.SecretRotations.WithLabelValues("patched").Inc()
+		logging.Logger.Info().Msg("token refreshed and stored")
+	}
+	return TokenRefreshResult{Refreshed: refreshed}, nil
+}
 
-	if !a.deps.SecretRotation.Enabled {
-		return result, nil
-	}
+// TokenRefreshResult is the success payload of RefreshTokenIfNeeded.
+type TokenRefreshResult struct {
+	// Refreshed reports whether new tokens were obtained from Strava this run
+	// (false when the stored token was still fresh or another worker rotated).
+	Refreshed bool
+}
 
-	// Reconcile the auth Secret with the canonical DB tokens. Re-read from
-	// the database so the patch always carries exactly what the lock just
-	// committed. This also heals a Secret left behind by a crash between
-	// the database write and the previous Secret patch.
-	tokens, err := a.deps.Storage.LoadTokens()
-	if err != nil {
-		return result, fmt.Errorf("loading tokens for Secret reconciliation: %w", err)
+// AdvisoryLocker returns an auth.Locker backed by a Postgres session advisory
+// lock on a pinned connection: the single-rotator guarantee across replicas.
+func AdvisoryLocker(sqlDB *sql.DB) auth.Locker {
+	return func(ctx context.Context, fn func() error) (bool, error) {
+		return withAdvisoryLock(ctx, sqlDB, tokenAdvisoryLockKey, fn)
 	}
-	patched, pending, err := a.rotateSecret(ctx, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt)
-	status := "patched"
-	switch {
-	case err != nil:
-		status = "error"
-	case pending != nil:
-		status = "pending"
-	}
-	observability.SecretRotations.WithLabelValues(status).Inc()
-	if err != nil {
-		return result, err
-	}
-	result.SecretPatched = patched
-	result.Pending = pending
-	if pending != nil {
-		logging.Logger.Warn().
-			Str("reason", pending.Reason).
-			Dur("retry_in", pending.Wait).
-			Msg("token rotation pending - workflow will defer and re-run")
-	}
-	return result, nil
 }
 
 // RecordSyncRun keeps parity with the legacy observability counters
@@ -513,10 +460,10 @@ func (a *Activities) RecordSyncRun(_ context.Context, kind, status string, durat
 }
 
 // client returns the shared Strava client, recreating it when the access
-// token changed (e.g. after a rotation). GetValidAccessToken refreshes an
-// expired token in place, so activities never stall on a stale credential.
-func (a *Activities) client() (*strava.Client, error) {
-	token, err := a.deps.Storage.GetValidAccessToken()
+// token changed (e.g. after a rotation). AccessToken refreshes an expired
+// token in place, so activities never stall on a stale credential.
+func (a *Activities) client(ctx context.Context) (*strava.Client, error) {
+	token, err := a.deps.Auth.AccessToken(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -563,32 +510,6 @@ func (a *Activities) proactiveDeferral() *RateLimitDeferral {
 		info.TimeUntilDailyReset = 0
 	}
 	return DeferForRateLimit(info)
-}
-
-// kubeClient returns the lazily-constructed Kubernetes runtime used for
-// auth-Secret rotation, or an error when Secret rotation is disabled or the
-// in-cluster credentials are missing.
-func (a *Activities) kubeClient() (*kube.Runtime, error) {
-	if !a.deps.SecretRotation.Enabled {
-		return nil, errors.New("secret rotation is disabled (set STRAVA_MCP_AUTH_SECRET to enable)")
-	}
-	a.kubeOnce.Do(func() {
-		if a.deps.NewKubeRuntime != nil {
-			a.kubeRT, a.kubeErr = a.deps.NewKubeRuntime(kube.Config{
-				Namespace:    a.deps.SecretRotation.Namespace,
-				APIServerURL: a.deps.SecretRotation.APIServerURL,
-			})
-			return
-		}
-		a.kubeRT, a.kubeErr = kube.New(kube.Config{
-			Namespace:    a.deps.SecretRotation.Namespace,
-			APIServerURL: a.deps.SecretRotation.APIServerURL,
-		})
-	})
-	if a.kubeErr != nil {
-		return nil, fmt.Errorf("setting up the Kubernetes client for secret rotation: %w", a.kubeErr)
-	}
-	return a.kubeRT, nil
 }
 
 // withAdvisoryLock runs fn while holding a Postgres session advisory lock

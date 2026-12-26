@@ -48,17 +48,6 @@ type AthleteSnapshot struct {
 	SyncedAt  time.Time       `json:"synced_at"`
 }
 
-type AuthConfig struct {
-	ID           int64          `json:"id"`
-	ClientID     string         `json:"client_id"`
-	ClientSecret string         `json:"client_secret"`
-	AccessToken  sql.NullString `json:"access_token"`
-	RefreshToken sql.NullString `json:"refresh_token"`
-	ExpiresAt    sql.NullInt64  `json:"expires_at"`
-	CreatedAt    sql.NullTime   `json:"created_at"`
-	UpdatedAt    sql.NullTime   `json:"updated_at"`
-}
-
 type ZoneBucket struct {
 	ID             int64 `json:"id"`
 	ActivityZoneID int64 `json:"activity_zone_id"`

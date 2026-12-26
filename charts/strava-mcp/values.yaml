@@ -42,14 +42,12 @@ athlete:
 
 auth:
   # Strava credentials + rotating token set live in a PRE-CREATED Secret that
-  # is deliberately excluded from GitOps/Helm (PLAN.md §3.2/§3.3). The chart
-  # only references it; it never renders it. The worker rotates tokens via
-  # JSON Patch against this Secret. Default name: <fullname>-auth.
+  # is deliberately excluded from GitOps/Helm (ADR 0004/0013). The chart only
+  # references it; it never renders it. The worker reads it through the
+  # Kubernetes API and rotates tokens with a JSON Patch (RBAC is rendered
+  # whenever temporalWorker.enabled). Credentials are never stored in
+  # Postgres and never mounted into pods. Default name: <fullname>-auth.
   existingSecret: ""
-  # Grant the ServiceAccount get+patch on the auth Secret (scoped to it via
-  # resourceNames) so the in-cluster Temporal worker can rotate tokens
-  # (PLAN.md §4.3). Disable for serve-only releases.
-  rotateSecret: true
 
 server:
   port: 8080

@@ -1,6 +1,6 @@
 # 0004. Secrets are pre-created and projected; tokens rotate via JSON Patch under an advisory lock
 
-Status: Accepted (2026-12-25)
+Status: Superseded in part by [0013](0013-credentials-only-in-kubernetes-secret.md) (2026-12-25). The pre-created Secret, JSON-Patch test-and-set, advisory lock, and RBAC scoping still stand; "the DB is canonical", projected credential files, and the projection wait were replaced.
 
 ## Context
 

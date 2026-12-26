@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joshdurbin/strava-mcp/internal/auth"
 	"github.com/joshdurbin/strava-mcp/internal/db"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	"github.com/joshdurbin/strava-mcp/internal/observability"
@@ -112,86 +111,6 @@ func signalContext() (context.Context, context.CancelFunc) {
 		cancel()
 	}()
 	return ctx, cancel
-}
-
-// ensureAuthenticated guarantees a usable Strava token set for the sync
-// workers. The serve/worker paths are strictly non-interactive
-// (PLAN.md §3.1): auth comes from the pre-created STRAVA_* environment
-// (the auth Secret, wired via envFrom) or from the database — populated
-// by the workstation-only `auth bootstrap` command. When neither source
-// yields usable credentials the process fails fast with an actionable
-// error; there is no browser flow and no stdin prompting here.
-func ensureAuthenticated(storage *auth.Storage) (string, error) {
-	log := logging.Logger
-
-	// 1. Environment-provided token set takes precedence and is persisted
-	// to the database so the token-rotation workflow can rotate it in
-	// place. The chart supplies the full five-key set from the pre-created
-	// auth Secret.
-	if envTokens, ok, err := tokensFromSecrets(); err != nil {
-		return "", err
-	} else if ok {
-		clientConfig, err := loadClientConfig(storage)
-		if err != nil {
-			return "", fmt.Errorf("STRAVA_ACCESS_TOKEN/STRAVA_REFRESH_TOKEN/STRAVA_TOKEN_EXPIRES_AT are set but no client credentials are available: %w", err)
-		}
-		if err := storage.SaveFullConfig(clientConfig.ClientID, clientConfig.ClientSecret, envTokens); err != nil {
-			return "", fmt.Errorf("saving env-provided tokens: %w", err)
-		}
-		log.Info().Msg("using tokens from STRAVA_* secret settings")
-		return envTokens.AccessToken, nil
-	}
-
-	// 2. Existing database credentials (set by `auth bootstrap` or an
-	// earlier env-token boot; GetValidAccessToken refreshes if expired).
-	accessToken, err := storage.GetValidAccessToken()
-	if err == nil {
-		log.Info().Msg("using existing authentication")
-		return accessToken, nil
-	}
-	log.Info().Err(err).Msg("no valid authentication available")
-
-	return "", fmt.Errorf("not authenticated: run 'strava-mcp auth bootstrap' on a workstation, or provide STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET, STRAVA_ACCESS_TOKEN, STRAVA_REFRESH_TOKEN and STRAVA_TOKEN_EXPIRES_AT in the environment (the chart wires these from the pre-created auth Secret)")
-}
-
-// loadClientConfig resolves Strava API client credentials from the
-// environment first, then the database.
-func loadClientConfig(storage *auth.Storage) (*auth.ClientConfig, error) {
-	if cc, err := clientConfigFromSecrets(); err == nil {
-		return cc, nil
-	}
-	return storage.LoadClientConfig()
-}
-
-func clientConfigFromSecrets() (*auth.ClientConfig, error) {
-	clientID := resolveSetting("STRAVA_CLIENT_ID")
-	clientSecret := resolveSetting("STRAVA_CLIENT_SECRET")
-	if clientID == "" || clientSecret == "" {
-		return nil, fmt.Errorf("STRAVA_CLIENT_ID and STRAVA_CLIENT_SECRET are required (environment or secret files)")
-	}
-	return &auth.ClientConfig{ClientID: clientID, ClientSecret: clientSecret}, nil
-}
-
-func tokensFromSecrets() (*auth.TokenResponse, bool, error) {
-	accessToken := resolveSetting("STRAVA_ACCESS_TOKEN")
-	refreshToken := resolveSetting("STRAVA_REFRESH_TOKEN")
-	expiresAtRaw := resolveSetting("STRAVA_TOKEN_EXPIRES_AT")
-	if accessToken == "" && refreshToken == "" && expiresAtRaw == "" {
-		return nil, false, nil
-	}
-	if accessToken == "" || refreshToken == "" || expiresAtRaw == "" {
-		return nil, false, fmt.Errorf("STRAVA_ACCESS_TOKEN, STRAVA_REFRESH_TOKEN, and STRAVA_TOKEN_EXPIRES_AT must be set together (environment or secret files)")
-	}
-	expiresAt, err := strconv.ParseInt(expiresAtRaw, 10, 64)
-	if err != nil {
-		return nil, false, fmt.Errorf("parsing STRAVA_TOKEN_EXPIRES_AT: %w", err)
-	}
-	return &auth.TokenResponse{
-		AccessToken:  accessToken,
-		RefreshToken: refreshToken,
-		ExpiresAt:    expiresAt,
-		TokenType:    "Bearer",
-	}, true, nil
 }
 
 func runHTTPServer(ctx context.Context, mcpServer *mcp.Server, port, metricsPort int) error {

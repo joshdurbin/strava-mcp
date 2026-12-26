@@ -43,13 +43,13 @@ Conventions to keep:
 - **Bounded history.** `SyncDeltaWorkflow` continues-as-new every 20 pages with a `SyncDeltaInput` cursor. The watermark is derived from committed rows (48h overlap), so a crash replays from the last committed page.
 - **Heartbeats** on zone batches (1 min heartbeat timeout).
 - **Determinism checks.** CI runs `workflowcheck` on `internal/temporal`. Workflow tests (`workflows_test.go`) use the Temporal test environment with mocked activities.
-- **Single token rotator.** `RefreshTokenIfNeeded` takes a Postgres advisory lock; the DB is canonical. After releasing the lock it JSON-Patches the pre-created auth Secret (test-and-set on the `strava-mcp/token-generation` annotation) and polls the projected file (5s poll, 150s budget). Conflicts/slow projections are typed `RotationPending` results; the workflow sleeps and re-runs, up to 10 rounds, then fails non-retryably so a stuck rotation is visible.
+- **Single token rotator.** `RefreshTokenIfNeeded` takes a Postgres advisory lock (a mutex only; no secrets in the DB), reloads the Secret under the lock, refreshes with Strava, and writes the new set back with a JSON Patch test-and-set on the `strava-mcp/token-generation` annotation (values base64-encoded). Activities read tokens through the Kubernetes API, so there is no projection lag. A rejected refresh token (Strava 4xx) is non-retryable and fails the run; a failed save after a successful refresh is logged at error level and counted (`strava_mcp_secret_rotations_total{status="error"}`) because the new refresh token then exists only in memory (re-run `auth bootstrap` if the next refresh is rejected).
 
 ## 4. Secrets
 
 - DB URL: chart Secret `strava-mcp-db` or `postgres.existingSecret`.
-- Strava credentials and tokens: pre-created `strava-mcp-auth` Secret, never rendered from Helm values (the schema rejects plaintext token fields). Worker ServiceAccount gets `get`+`patch` on that Secret only.
-- All secrets are read-only projected files under `/run/secrets` (env fallback for local dev); never flags, never logged.
+- Strava credentials and tokens: pre-created `strava-mcp-auth` Secret, never rendered from Helm values (the schema rejects plaintext token fields), never mounted into pods, never stored in Postgres. The worker reads it through the Kubernetes API; its ServiceAccount gets `get`+`patch` on that Secret only (ADR 0013). Local development uses a directory of key files (`STRAVA_MCP_SECRETS_DIR`).
+- The DB URL is a read-only projected file under `/run/secrets` (env fallback for local dev). Secrets are never flags and never logged.
 
 ## 5. Observability
 

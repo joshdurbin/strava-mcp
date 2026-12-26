@@ -374,33 +374,6 @@ SELECT
 FROM activities 
 WHERE type = $1 AND start_date >= $2 AND start_date <= $3 AND moving_time IS NOT NULL AND moving_time > 0;
 
--- Auth config queries
-
--- name: SaveAuthConfig :exec
-INSERT INTO auth_config (id, client_id, client_secret, access_token, refresh_token, expires_at, updated_at)
-VALUES (1, $1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
-ON CONFLICT(id) DO UPDATE SET
-    client_id = excluded.client_id,
-    client_secret = excluded.client_secret,
-    access_token = excluded.access_token,
-    refresh_token = excluded.refresh_token,
-    expires_at = excluded.expires_at,
-    updated_at = CURRENT_TIMESTAMP;
-
--- name: GetAuthConfig :one
-SELECT * FROM auth_config WHERE id = 1;
-
--- name: UpdateTokens :exec
-UPDATE auth_config SET
-    access_token = $1,
-    refresh_token = $2,
-    expires_at = $3,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = 1;
-
--- name: DeleteAuthConfig :exec
-DELETE FROM auth_config WHERE id = 1;
-
 -- Activity zone queries
 
 -- name: CreateActivityZone :one

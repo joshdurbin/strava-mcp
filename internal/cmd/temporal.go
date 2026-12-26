@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"database/sql"
 	"fmt"
 	"time"
 
 	"github.com/joshdurbin/strava-mcp/internal/auth"
 	"github.com/joshdurbin/strava-mcp/internal/db"
+	"github.com/joshdurbin/strava-mcp/internal/kube"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	"github.com/joshdurbin/strava-mcp/internal/observability"
 	stravatemprol "github.com/joshdurbin/strava-mcp/internal/temporal"
@@ -80,18 +82,25 @@ func addTemporalFlags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&temporalNamespace, "temporal-namespace", envOrDefault("TEMPORAL_NAMESPACE", "default"), "Temporal namespace")
 	cmd.Flags().StringVar(&temporalTaskQueue, "task-queue", "strava-mcp", "Temporal task queue for workflows and activities")
 	cmd.Flags().Int64Var(&athleteID, "athlete-id", envInt64OrDefault("STRAVA_MCP_ATHLETE_ID", 0), "Strava athlete ID this deployment syncs (required for the worker); credentials belonging to any other athlete are rejected")
-	cmd.Flags().StringVar(&authSecretName, "auth-secret", envOrDefault("STRAVA_MCP_AUTH_SECRET", ""), "name of the pre-created Kubernetes auth Secret to JSON-Patch rotated tokens into (PLAN.md §4.3); empty disables Secret rotation (local development)")
+	cmd.Flags().StringVar(&authSecretName, "auth-secret", envOrDefault("STRAVA_MCP_AUTH_SECRET", ""), "name of the pre-created Kubernetes auth Secret holding the Strava credentials and tokens (read and rotated through the API server); empty uses the local secrets directory (development)")
 }
 
-// secretRotationConfig builds the §4.3 Secret rotation configuration. The
-// auth Secret *name* is configuration, not a secret value, so it may come
-// from a flag/env; the token values themselves stay in the projected volume.
-func secretRotationConfig() stravatemprol.SecretRotationConfig {
-	return stravatemprol.SecretRotationConfig{
-		Enabled:    authSecretName != "",
-		SecretName: authSecretName,
-		SecretsDir: secretsDir(),
+// buildAuthManager wires the credential store: the pre-created Kubernetes
+// auth Secret in a cluster (--auth-secret), otherwise a local directory of
+// one-file-per-key credentials. Rotation is serialized across worker replicas
+// with a Postgres advisory lock (ADR 0013).
+func buildAuthManager(sqlDB *sql.DB) (*auth.Manager, error) {
+	var store auth.TokenStore
+	if authSecretName != "" {
+		rt, err := kube.New(kube.Config{})
+		if err != nil {
+			return nil, fmt.Errorf("setting up the Kubernetes client for the auth Secret: %w", err)
+		}
+		store = auth.NewKubeStore(rt, authSecretName)
+	} else {
+		store = auth.NewDirStore(secretsDir())
 	}
+	return auth.NewManager(store, stravatemprol.AdvisoryLocker(sqlDB)), nil
 }
 
 func temporalClientConfig() stravatemprol.ClientConfig {
@@ -120,11 +129,15 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 		return fmt.Errorf("--athlete-id (STRAVA_MCP_ATHLETE_ID) is required: this server syncs exactly one athlete")
 	}
 
-	queries := db.New(sqlDB)
-	storage := auth.NewStorage(queries)
-	if _, err := ensureAuthenticated(storage); err != nil {
+	authMgr, err := buildAuthManager(sqlDB)
+	if err != nil {
+		return err
+	}
+	// Fail fast, never prompt: the worker needs a complete credential set.
+	if _, err := authMgr.Credentials(ctx); err != nil {
 		return fmt.Errorf("authentication: %w", err)
 	}
+	queries := db.New(sqlDB)
 
 	// Only the worker exports SDK metrics: they land on its /metrics endpoint.
 	clientCfg := temporalClientConfig()
@@ -139,11 +152,9 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 		Client:    tc,
 		TaskQueue: temporalTaskQueue,
 		Deps: stravatemprol.ActivityDeps{
-			Queries:        queries,
-			SQL:            sqlDB,
-			Storage:        storage,
-			AthleteID:      athleteID,
-			SecretRotation: secretRotationConfig(),
+			Queries:   queries,
+			Auth:      authMgr,
+			AthleteID: athleteID,
 		},
 	})
 

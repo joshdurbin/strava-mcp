@@ -61,17 +61,23 @@ kubectl create secret generic strava-mcp-auth \
   --from-literal=STRAVA_TOKEN_EXPIRES_AT=...
 ```
 
-- All five keys are required; the chart projects them one-file-per-key at
-  `/run/secrets/<KEY>` and the binary reads them via `resolveSetting`.
+- All five keys are required. The worker reads them through the Kubernetes API
+  (not a mounted volume), so rotated tokens are visible immediately; the Secret
+  is never mounted into any pod and credentials are never stored in Postgres
+  (ADR 0013).
 - Reference a different name with `auth.existingSecret`.
-- Initial tokens: run `strava-mcp auth bootstrap` on a workstation (writes the
-  triple via `kubectl patch`), or paste manually. Afterwards the Temporal
-  worker's token-rotation activity (PLAN.md §4.3) keeps the Secret current:
-  it test-and-sets on the `strava-mcp/token-generation` annotation and waits
-  for the projected files before resuming.
-- `auth.rotateSecret` (default `true`) grants the ServiceAccount
-  `get`+`patch` on that one Secret (`resourceNames`-scoped Role). Disable for
-  serve-only releases.
+- Initial tokens: run `strava-mcp auth bootstrap --kube-secret strava-mcp-auth
+  --kube-namespace <ns>` on a workstation. It patches all five keys (base64)
+  and resets the generation annotation. Afterwards the Temporal worker's
+  token-rotation activity keeps the Secret current: it refreshes under a
+  Postgres advisory lock and writes back with a test-and-set on the
+  `strava-mcp/token-generation` annotation.
+- If a refresh succeeds at Strava but the Secret write fails, the new refresh
+  token exists only in memory and the old one may be consumed. The worker logs
+  an error and increments `strava_mcp_secret_rotations_total{status="error"}`;
+  if the next refresh is rejected, re-run `auth bootstrap`.
+- The chart renders a Role scoped to that one Secret (`get`+`patch`,
+  `resourceNames`) whenever `temporalWorker.enabled`.
 
 ## Install ordering
 
@@ -119,7 +125,6 @@ Background sync runs under Temporal (PLAN.md §4), not in the chart:
 | `postgres.existingSecret` / `databaseUrlKey` / `databaseUrl` | `""` / `DATABASE_URL` / `""` | Chart-managed DB URL, or reference a pre-created Secret. |
 | `athlete.id` | `0` | Strava athlete ID to sync; required when `temporalWorker.enabled`. |
 | `auth.existingSecret` | `""` (→ `<fullname>-auth`) | Pre-created Strava credentials/token Secret (never rendered). |
-| `auth.rotateSecret` | `true` | Grant get+patch RBAC on the auth Secret. |
 | `server.port` / `server.metricsPort` | `8080` / `9090` | MCP HTTP + Prometheus ports. |
 | `temporalWorker.enabled` | `false` | Deploy the Temporal worker. |
 | `temporalWorker.replicaCount` | `1` | Worker replicas. |

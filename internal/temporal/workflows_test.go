@@ -120,25 +120,36 @@ func TestSyncDelta_TransientErrorsRetry(t *testing.T) {
 	env.AssertNumberOfCalls(t, ActivitySyncActivityPage, 3)
 }
 
-func TestTokenRefresh_PendingDefersThenCompletes(t *testing.T) {
+func TestTokenRefresh_Succeeds(t *testing.T) {
+	env := newEnv(t)
+	env.OnActivity(ActivityRefreshTokenIfNeeded, mock.Anything).Return(TokenRefreshResult{Refreshed: true}, nil)
+
+	env.ExecuteWorkflow(TokenRefreshWorkflow)
+	require.NoError(t, env.GetWorkflowError())
+	env.AssertNumberOfCalls(t, ActivityRefreshTokenIfNeeded, 1)
+}
+
+// A rejected refresh token is permanent until the user re-bootstraps: the
+// activity is attempted once and the run fails visibly.
+func TestTokenRefresh_RejectedRefreshTokenIsNotRetried(t *testing.T) {
 	env := newEnv(t)
 	env.OnActivity(ActivityRefreshTokenIfNeeded, mock.Anything).
-		Return(TokenRefreshResult{Pending: &RotationPending{Reason: "projection lag", Wait: 30 * time.Second}}, nil).Once()
-	env.OnActivity(ActivityRefreshTokenIfNeeded, mock.Anything).Return(TokenRefreshResult{Refreshed: true, SecretPatched: true}, nil).Once()
+		Return(TokenRefreshResult{}, sdktemporal.NewNonRetryableApplicationError("rejected", ClientErrorType, nil))
+
+	env.ExecuteWorkflow(TokenRefreshWorkflow)
+	require.Error(t, env.GetWorkflowError())
+	env.AssertNumberOfCalls(t, ActivityRefreshTokenIfNeeded, 1)
+}
+
+// Transient failures (Secret API blip, network) retry under the policy.
+func TestTokenRefresh_TransientErrorRetries(t *testing.T) {
+	env := newEnv(t)
+	env.OnActivity(ActivityRefreshTokenIfNeeded, mock.Anything).Return(TokenRefreshResult{}, errors.New("connection reset")).Once()
+	env.OnActivity(ActivityRefreshTokenIfNeeded, mock.Anything).Return(TokenRefreshResult{Refreshed: true}, nil).Once()
 
 	env.ExecuteWorkflow(TokenRefreshWorkflow)
 	require.NoError(t, env.GetWorkflowError())
 	env.AssertNumberOfCalls(t, ActivityRefreshTokenIfNeeded, 2)
-}
-
-func TestTokenRefresh_StuckRotationFailsRun(t *testing.T) {
-	env := newEnv(t)
-	env.OnActivity(ActivityRefreshTokenIfNeeded, mock.Anything).
-		Return(TokenRefreshResult{Pending: &RotationPending{Reason: "stuck", Wait: time.Second}}, nil)
-
-	env.ExecuteWorkflow(TokenRefreshWorkflow)
-	require.Error(t, env.GetWorkflowError())
-	env.AssertNumberOfCalls(t, ActivityRefreshTokenIfNeeded, maxRotationDeferrals)
 }
 
 func TestZoneSync_PremiumStopsEarly(t *testing.T) {

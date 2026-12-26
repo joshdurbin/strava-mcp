@@ -13,114 +13,100 @@ import (
 	"time"
 
 	"github.com/joshdurbin/strava-mcp/internal/auth"
-	"github.com/joshdurbin/strava-mcp/internal/db"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	"github.com/spf13/cobra"
 )
 
 // `strava-mcp auth bootstrap` is the workstation-only entry point for the
-// interactive Strava OAuth browser flow (PLAN.md §3.1). The serve/worker
-// paths never prompt and never open a browser; they consume the token set
-// this command produces — either via the database (local dev) or via the
-// pre-created Kubernetes auth Secret (cluster deployments).
+// interactive Strava OAuth browser flow. The serve/worker paths never prompt
+// and never open a browser. Credentials are written to exactly one place:
+// the pre-created Kubernetes auth Secret (--kube-secret) or a local
+// directory of key files (--out-dir); never to the database (ADR 0013).
 
 var (
 	kubeSecretName string
 	kubeNamespace  string
 	kubeContext    string
+	outDir         string
 )
 
 func authBootstrapCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "bootstrap",
-		Short: "Run the Strava OAuth browser flow and store the resulting tokens (workstation-only)",
-		Long: `Run the interactive browser-based Strava OAuth flow and persist the
-resulting token set.
+		Short: "Run the Strava OAuth browser flow and store the credentials (workstation-only)",
+		Long: `Run the interactive browser-based Strava OAuth flow and store the resulting
+credential set.
 
 This is the only supported way to obtain the initial tokens: the
-serve/worker paths are strictly non-interactive. Tokens are saved to the
-configured database (local dev) and, with --kube-secret, patched into a
-pre-created Kubernetes Secret via kubectl so server/worker deployments
-can pick them up.`,
+serve/worker paths are strictly non-interactive. Choose where the
+credentials go:
+
+  --kube-secret NAME   patch a pre-created Kubernetes Secret via kubectl
+                       (client id/secret and the token triple; other keys untouched)
+  --out-dir DIR        write one file per key into DIR (local development;
+                       run the worker with STRAVA_MCP_SECRETS_DIR=DIR)`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return AuthBootstrap(runtimeConfig())
+			return AuthBootstrap()
 		},
 	}
-	cmd.Flags().StringVar(&kubeSecretName, "kube-secret", "", "also patch this Kubernetes Secret's STRAVA_ACCESS_TOKEN/STRAVA_REFRESH_TOKEN/STRAVA_TOKEN_EXPIRES_AT keys via kubectl (merge patch; other keys untouched)")
+	cmd.Flags().StringVar(&kubeSecretName, "kube-secret", "", "patch this pre-created Kubernetes Secret via kubectl")
 	cmd.Flags().StringVar(&kubeNamespace, "kube-namespace", "default", "namespace of --kube-secret")
 	cmd.Flags().StringVar(&kubeContext, "kube-context", "", "kubectl context to use (default: current context)")
+	cmd.Flags().StringVar(&outDir, "out-dir", "", "write credential files into this directory (local development)")
 	return cmd
 }
 
-// AuthBootstrap runs the OAuth browser flow and stores the resulting
-// tokens in the configured database, optionally patching them into a
-// pre-created Kubernetes auth Secret.
-func AuthBootstrap(cfg *RuntimeConfig) error {
+// AuthBootstrap runs the OAuth browser flow and stores the credential set.
+func AuthBootstrap() error {
+	if (kubeSecretName == "") == (outDir == "") {
+		return fmt.Errorf("choose exactly one destination: --kube-secret NAME or --out-dir DIR")
+	}
 	ctx := context.Background()
-	log := logging.Logger
 
-	databaseURL := resolveSetting("STRAVA_MCP_DATABASE_URL")
-	if databaseURL == "" {
-		databaseURL = cfg.DatabaseURL
-	}
-
-	sqlDB, err := db.Open(ctx, databaseURL)
-	if err != nil {
-		return fmt.Errorf("opening database: %w", err)
-	}
-	defer sqlDB.Close()
-	// Bootstrap never migrates: a workstation binary must not alter a schema
-	// that deployed pods are using. Run `strava-mcp migrate up` first.
-	if err := db.EnsureSchemaCurrent(ctx, sqlDB); err != nil {
-		return err
-	}
-
-	storage := auth.NewStorage(db.New(sqlDB))
-
-	clientConfig, err := bootstrapClientConfig(storage)
+	clientID, clientSecret, err := bootstrapClientCredentials()
 	if err != nil {
 		return err
 	}
 
 	fmt.Println("\n=== Strava Authentication ===")
 	fmt.Println("A browser window will open for you to authorize this application.")
-	tokens, err := auth.Authenticate(ctx, clientConfig.ClientID, clientConfig.ClientSecret)
+	tokens, err := auth.Authenticate(ctx, clientID, clientSecret)
 	if err != nil {
 		return fmt.Errorf("OAuth flow failed: %w", err)
 	}
 
-	if err := storage.SaveFullConfig(clientConfig.ClientID, clientConfig.ClientSecret, tokens); err != nil {
-		return fmt.Errorf("saving tokens: %w", err)
-	}
-
-	log.Info().
-		Str("expires_at", time.Unix(tokens.ExpiresAt, 0).Format(time.RFC3339)).
-		Msg("authentication successful; tokens stored")
-	fmt.Printf("\nAuthentication successful! Token expires: %s\n\n", time.Unix(tokens.ExpiresAt, 0).Format(time.RFC1123))
-
 	if kubeSecretName != "" {
-		if err := patchAuthSecret(tokens); err != nil {
+		if err := patchAuthSecret(clientID, clientSecret, tokens); err != nil {
 			return err
 		}
-		log.Info().
-			Str("secret", kubeSecretName).
-			Str("namespace", kubeNamespace).
-			Msg("patched Kubernetes auth Secret")
-		fmt.Printf("Patched Secret %s/%s with the token set.\n", kubeNamespace, kubeSecretName)
+		fmt.Printf("Patched Secret %s/%s with the credential set.\n", kubeNamespace, kubeSecretName)
+	} else {
+		if err := auth.WriteDir(outDir, map[string]string{
+			auth.KeyClientID:     clientID,
+			auth.KeyClientSecret: clientSecret,
+			auth.KeyAccessToken:  tokens.AccessToken,
+			auth.KeyRefreshToken: tokens.RefreshToken,
+			auth.KeyExpiresAt:    strconv.FormatInt(tokens.ExpiresAt, 10),
+		}); err != nil {
+			return err
+		}
+		fmt.Printf("Wrote credential files to %s (use STRAVA_MCP_SECRETS_DIR=%s).\n", outDir, outDir)
 	}
+	logging.Logger.Info().
+		Str("expires_at", time.Unix(tokens.ExpiresAt, 0).Format(time.RFC3339)).
+		Msg("authentication successful; credentials stored")
+	fmt.Printf("Token expires: %s\n\n", time.Unix(tokens.ExpiresAt, 0).Format(time.RFC1123))
 	return nil
 }
 
-// bootstrapClientConfig resolves Strava API client credentials from the
-// environment or projected secret files, then the database, then prompts.
-// Unlike the serve/worker paths, this command is a workstation dev tool,
-// so interactive prompting is allowed here.
-func bootstrapClientConfig(storage *auth.Storage) (*auth.ClientConfig, error) {
-	if cc, err := clientConfigFromSecrets(); err == nil {
-		return cc, nil
-	}
-	if cc, err := storage.LoadClientConfig(); err == nil && cc.ClientID != "" && cc.ClientSecret != "" {
-		return cc, nil
+// bootstrapClientCredentials resolves the Strava API client credentials from
+// the environment or secret files, then prompts. Unlike serve/worker, this
+// workstation tool may prompt.
+func bootstrapClientCredentials() (string, string, error) {
+	clientID := resolveSetting(auth.KeyClientID)
+	clientSecret := resolveSetting(auth.KeyClientSecret)
+	if clientID != "" && clientSecret != "" {
+		return clientID, clientSecret, nil
 	}
 
 	fmt.Println("\n=== Strava API Credentials Required ===")
@@ -128,40 +114,43 @@ func bootstrapClientConfig(storage *auth.Storage) (*auth.ClientConfig, error) {
 	fmt.Println()
 
 	reader := bufio.NewReader(os.Stdin)
-
-	fmt.Print("Enter your Client ID: ")
-	clientID, err := reader.ReadString('\n')
-	if err != nil {
-		return nil, fmt.Errorf("reading client ID: %w", err)
+	prompt := func(label string) (string, error) {
+		fmt.Print(label)
+		v, err := reader.ReadString('\n')
+		if err != nil {
+			return "", fmt.Errorf("reading input: %w", err)
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return "", fmt.Errorf("a value is required")
+		}
+		return v, nil
 	}
-	clientID = strings.TrimSpace(clientID)
-	if clientID == "" {
-		return nil, fmt.Errorf("client ID is required")
+	var err error
+	if clientID, err = prompt("Enter your Client ID: "); err != nil {
+		return "", "", err
 	}
-
-	fmt.Print("Enter your Client Secret: ")
-	clientSecret, err := reader.ReadString('\n')
-	if err != nil {
-		return nil, fmt.Errorf("reading client secret: %w", err)
+	if clientSecret, err = prompt("Enter your Client Secret: "); err != nil {
+		return "", "", err
 	}
-	clientSecret = strings.TrimSpace(clientSecret)
-	if clientSecret == "" {
-		return nil, fmt.Errorf("client secret is required")
-	}
-
-	return &auth.ClientConfig{ClientID: clientID, ClientSecret: clientSecret}, nil
+	return clientID, clientSecret, nil
 }
 
-// patchAuthSecret writes the token triple into the pre-created auth Secret
-// with a kubectl merge patch, leaving other keys (client credentials)
-// untouched. The patch payload goes through a 0600 temp file passed via
-// --patch-file so token values never appear in the process arguments.
-func patchAuthSecret(tokens *auth.TokenResponse) error {
+// patchAuthSecret writes the credential set into the pre-created Secret with
+// a kubectl merge patch and resets the generation annotation so a concurrent
+// rotator's compare-and-swap fails instead of overwriting these fresh tokens.
+// Secret `data` values must be base64. The payload goes through a 0600 temp
+// file (--patch-file) so secrets never appear in process arguments.
+func patchAuthSecret(clientID, clientSecret string, tokens *auth.TokenResponse) error {
+	enc := func(v string) string { return base64.StdEncoding.EncodeToString([]byte(v)) }
 	patch := fmt.Sprintf(
-		`{"data":{"STRAVA_ACCESS_TOKEN":%q,"STRAVA_REFRESH_TOKEN":%q,"STRAVA_TOKEN_EXPIRES_AT":%q}}`,
-		base64.StdEncoding.EncodeToString([]byte(tokens.AccessToken)),
-		base64.StdEncoding.EncodeToString([]byte(tokens.RefreshToken)),
-		strconv.FormatInt(tokens.ExpiresAt, 10),
+		`{"metadata":{"annotations":{%q:%q}},"data":{%q:%q,%q:%q,%q:%q,%q:%q,%q:%q}}`,
+		auth.TokenGenerationAnnotation, strconv.FormatInt(time.Now().UnixNano(), 10),
+		auth.KeyClientID, enc(clientID),
+		auth.KeyClientSecret, enc(clientSecret),
+		auth.KeyAccessToken, enc(tokens.AccessToken),
+		auth.KeyRefreshToken, enc(tokens.RefreshToken),
+		auth.KeyExpiresAt, enc(strconv.FormatInt(tokens.ExpiresAt, 10)),
 	)
 
 	tmpDir, err := os.MkdirTemp("", "strava-auth-patch")
@@ -179,7 +168,6 @@ func patchAuthSecret(tokens *auth.TokenResponse) error {
 	if kubeContext != "" {
 		args = append([]string{"--context", kubeContext}, args...)
 	}
-
 	out, err := exec.Command("kubectl", args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("kubectl patch secret: %w: %s", err, strings.TrimSpace(string(out)))

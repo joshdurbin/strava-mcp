@@ -46,11 +46,11 @@ run it), so a rolling deploy can never race on DDL.
 
 ```bash
 export STRAVA_MCP_DATABASE_URL='postgres://user:pass@localhost:5432/strava?sslmode=disable'
-./strava-mcp migrate up
-./strava-mcp auth bootstrap
+./strava-mcp migrate up   # schema only; credentials never touch the database
+./strava-mcp auth bootstrap --out-dir ~/.strava-mcp
 ```
 
-This opens a browser window for Strava OAuth. Credentials and tokens are stored in Postgres. `auth bootstrap` is the only interactive command — `serve`/`temporal worker` fail fast with an actionable error when no auth state exists. In cluster deployments the token set lives in a pre-created Kubernetes auth Secret instead; `auth bootstrap --kube-secret <name>` can patch the token keys into it via `kubectl`.
+This opens a browser window for Strava OAuth. Credentials are never stored in Postgres: choose where they go with `--kube-secret <name>` (patches the pre-created Kubernetes auth Secret via `kubectl`) or `--out-dir <dir>` (one file per key for local development; run the worker with `STRAVA_MCP_SECRETS_DIR=<dir>`). `auth bootstrap` is the only interactive command — the worker fails fast with an actionable error when the credential set is incomplete, and `serve` needs no Strava credentials at all.
 
 ## CLI Options
 
@@ -105,14 +105,7 @@ resets; the workflow sleeps exactly until the window reset instead of
 blocking in place, stops the day's work at the daily limit, and resumes after
 the UTC midnight reset.
 
-Secret settings (`STRAVA_MCP_DATABASE_URL` and the `STRAVA_CLIENT_*` /
-`STRAVA_ACCESS_TOKEN` / `STRAVA_REFRESH_TOKEN` / `STRAVA_TOKEN_EXPIRES_AT` keys) can alternatively be provided
-as read-only files — one file per key, named after the key — under the
-secrets directory (default `/run/secrets`, override with
-`STRAVA_MCP_SECRETS_DIR`). In the cluster the chart mounts the pre-created
-Secrets as a projected volume at exactly that path; environment variables
-take precedence and remain the local-dev path. Secret values are never
-accepted via CLI flags and are never logged.
+The database URL (`STRAVA_MCP_DATABASE_URL`) can be provided as a read-only file named after the key under the secrets directory (default `/run/secrets`, override with `STRAVA_MCP_SECRETS_DIR`); in the cluster the chart mounts the DB Secret there as a projected volume, and the environment variable takes precedence for local development. Strava credentials (`STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET`, `STRAVA_ACCESS_TOKEN`, `STRAVA_REFRESH_TOKEN`, `STRAVA_TOKEN_EXPIRES_AT`) are read by the worker from the Kubernetes auth Secret through the API (`--auth-secret`), or from key files in the secrets directory when no Secret is named. They are never stored in Postgres or mounted into pods. Secret values are never accepted via CLI flags and are never logged.
 
 ## MCP Client Configuration
 
