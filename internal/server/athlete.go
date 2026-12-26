@@ -46,7 +46,9 @@ Parameters: none (this server serves a single athlete).
 
 Returns: profile (name, location, weight in kg, FTP, units preference) and totals per sport (count, distance in meters, moving/elapsed time in seconds, elevation gain in meters) for recent, year-to-date, and all-time windows, plus when the snapshot was last synced.
 
-Note: totals come from Strava's own aggregates, refreshed every few hours; for exact figures over arbitrary periods use get_training_summary.`,
+Note: totals come from Strava's own aggregates, refreshed every few hours; for exact figures over arbitrary periods use get_training_summary.
+
+Example: {}`,
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Get Athlete Profile",
 			ReadOnlyHint:    true,

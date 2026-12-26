@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -434,7 +435,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 	if input.ID > 0 {
 		activity, err := s.queries.GetActivity(ctx, input.ID)
 		if err != nil {
-			if err == sql.ErrNoRows {
+			if errors.Is(err, sql.ErrNoRows) {
 				return nil, output, nil
 			}
 			return nil, FindActivitiesOutput{}, fmt.Errorf("querying activity: %w", err)
@@ -451,7 +452,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 		case "latest":
 			activity, err := s.queries.GetLatestActivity(ctx)
 			if err != nil {
-				if err == sql.ErrNoRows {
+				if errors.Is(err, sql.ErrNoRows) {
 					return nil, output, nil
 				}
 				return nil, FindActivitiesOutput{}, fmt.Errorf("querying latest activity: %w", err)
@@ -465,7 +466,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 		case "oldest":
 			activity, err := s.queries.GetOldestActivity(ctx)
 			if err != nil {
-				if err == sql.ErrNoRows {
+				if errors.Is(err, sql.ErrNoRows) {
 					return nil, output, nil
 				}
 				return nil, FindActivitiesOutput{}, fmt.Errorf("querying oldest activity: %w", err)
@@ -485,7 +486,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 				activity, err = s.queries.GetFastestActivity(ctx)
 			}
 			if err != nil {
-				if err == sql.ErrNoRows {
+				if errors.Is(err, sql.ErrNoRows) {
 					return nil, output, nil
 				}
 				return nil, FindActivitiesOutput{}, fmt.Errorf("querying fastest activity: %w", err)
@@ -505,7 +506,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 				activity, err = s.queries.GetLongestDistanceActivity(ctx)
 			}
 			if err != nil {
-				if err == sql.ErrNoRows {
+				if errors.Is(err, sql.ErrNoRows) {
 					return nil, output, nil
 				}
 				return nil, FindActivitiesOutput{}, fmt.Errorf("querying longest activity: %w", err)

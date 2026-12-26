@@ -16,4 +16,4 @@ Read `docs/adr/0006`, `0011` first. Tools live in `internal/server/*.go`.
 - Update the tool count in the `New` log line, README tool table, and CLAUDE.md if it is mentioned.
 
 ## Tests
-Stub only what the handler uses (embed `Querier` in a small struct, as in `athlete_test.go`) and call the handler directly. Cover: data present, no rows, query error.
+Stub only what the handler uses (embed `Querier` in a small struct, as in `athlete_test.go`; older tests use full hand-written mocks) and call the handler directly. Handlers use `s.queries` (the `Querier` interface); only add a separate small interface for methods not in `Querier`, and never type-assert without the `, ok` check. Update the count in `registration_test.go` when adding a tool. Cover: data present, no rows, query error.

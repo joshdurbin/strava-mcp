@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -323,7 +324,10 @@ func (s *Server) getMetricsSummary(ctx context.Context, req *mcp.CallToolRequest
 		logging.Debug("MCP request params", "tool", "get_metrics_summary", "input", logging.ToJSON(input))
 	}
 
-	queries := s.queries.(MetricsQuerier)
+	queries, ok := s.queries.(MetricsQuerier)
+	if !ok {
+		return nil, MetricsSummaryOutput{}, errors.New("metrics queries are not available")
+	}
 	filter := buildFilterDesc(input.Type, input.StartDate, input.EndDate)
 
 	hasType := input.Type != ""

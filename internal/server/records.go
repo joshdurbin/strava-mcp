@@ -84,7 +84,7 @@ func (s *Server) getPersonalRecords(ctx context.Context, req *mcp.CallToolReques
 		logging.Debug("MCP request params", "tool", "get_personal_records", "input", logging.ToJSON(input))
 	}
 
-	queries := s.queries.(RecordsQuerier)
+	queries := s.queries
 	hasType := input.Type != ""
 
 	// Determine which categories to fetch

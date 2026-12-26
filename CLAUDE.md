@@ -51,6 +51,9 @@ on a dedicated worker deployment (ADR 0002).
 - `server.go` - Core MCP server with activity query tools
 - `metrics.go` - Metrics summary tools (distance, duration, calories, etc.)
 - `zones.go` - Heart rate and power zone tools (requires Strava Summit)
+- `progress.go` / `records.go` / `athlete.go` - progress trends, personal records, athlete profile snapshot
+- `resources.go` / `prompts.go` - MCP resources and prompts; `insights.go` / `errors.go` - shared output helpers
+- `registration_test.go` pins the tool/prompt/resource counts and the description/annotation shape
 - Tool handlers use sqlc-generated queries and return structured JSON responses
 
 **Temporal Layer** (`internal/temporal/`)

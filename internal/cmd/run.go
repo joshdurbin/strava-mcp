@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -140,7 +141,7 @@ func runHTTPServer(ctx context.Context, mcpServer *mcp.Server, port, metricsPort
 	g, gCtx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		logging.Logger.Info().Str("address", mainServer.Addr).Msg("MCP HTTP server started")
-		if err := mainServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := mainServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
 		return nil
@@ -156,7 +157,7 @@ func runHTTPServer(ctx context.Context, mcpServer *mcp.Server, port, metricsPort
 		}
 		g.Go(func() error {
 			logging.Logger.Info().Str("address", metricsServer.Addr).Msg("metrics HTTP server started")
-			if err := metricsServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			if err := metricsServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
 			return nil
@@ -197,7 +198,7 @@ func startMetricsServer(port int) (func(), error) {
 	srv := &http.Server{Handler: mux}
 	go func() {
 		logging.Logger.Info().Int("port", port).Msg("metrics HTTP server started")
-		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logging.Logger.Error().Err(err).Msg("metrics HTTP server stopped")
 		}
 	}()

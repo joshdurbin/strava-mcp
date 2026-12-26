@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -154,12 +155,12 @@ func (s *Server) getActivityZones(ctx context.Context, req *mcp.CallToolRequest,
 		logging.Debug("MCP request params", "tool", "get_activity_zones", "input", logging.ToJSON(input))
 	}
 
-	queries := s.queries.(ZonesQuerier)
+	queries := s.queries
 
 	// Get activity info
 	activity, err := queries.GetActivity(ctx, input.ActivityID)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			logging.Info("MCP tool completed", "tool", "get_activity_zones", "found", false)
 			return nil, ActivityZonesOutput{ActivityID: input.ActivityID, Zones: []ZoneData{}}, nil
 		}
@@ -253,7 +254,7 @@ func (s *Server) analyzeZones(ctx context.Context, req *mcp.CallToolRequest, inp
 		logging.Debug("MCP request params", "tool", "analyze_zones", "input", logging.ToJSON(input))
 	}
 
-	queries := s.queries.(ZonesQuerier)
+	queries := s.queries
 	filter := buildFilterDesc(input.Type, input.StartDate, input.EndDate)
 
 	hasType := input.Type != ""

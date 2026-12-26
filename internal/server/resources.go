@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -59,7 +60,7 @@ func (s *Server) readLatestActivity(ctx context.Context, req *mcp.ReadResourceRe
 
 	activity, err := s.queries.GetLatestActivity(ctx)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return &mcp.ReadResourceResult{
 				Contents: []*mcp.ResourceContents{
 					{
@@ -172,7 +173,7 @@ func (s *Server) readCurrentWeekSummary(ctx context.Context, req *mcp.ReadResour
 func (s *Server) readPersonalRecords(ctx context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 	logging.Info("MCP resource read", "resource", "personal_records")
 
-	queries := s.queries.(RecordsQuerier)
+	queries := s.queries
 	records := make([]PersonalRecord, 0)
 
 	// Fastest
@@ -286,7 +287,7 @@ func (s *Server) readActivityByID(ctx context.Context, req *mcp.ReadResourceRequ
 
 	activity, err := s.queries.GetActivity(ctx, activityID)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return &mcp.ReadResourceResult{
 				Contents: []*mcp.ResourceContents{
 					{

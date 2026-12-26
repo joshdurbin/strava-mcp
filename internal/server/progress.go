@@ -169,7 +169,7 @@ func (s *Server) analyzeProgress(ctx context.Context, req *mcp.CallToolRequest, 
 	previousEnd := currentStart.AddDate(0, 0, -1)
 	previousStart := previousEnd.AddDate(0, 0, -periodDays)
 
-	queries := s.queries.(ProgressQuerier)
+	queries := s.queries
 	hasType := input.Type != ""
 
 	// Fetch current period stats
@@ -345,7 +345,7 @@ func (s *Server) checkTrainingLoad(ctx context.Context, req *mcp.CallToolRequest
 	endDate := now
 	startDate := now.AddDate(0, 0, -weeks*7)
 
-	queries := s.queries.(ProgressQuerier)
+	queries := s.queries
 	hasType := input.Type != ""
 
 	var weeklyData []weeklyVolumeData
