@@ -119,7 +119,16 @@ func runHTTPServer(ctx context.Context, mcpServer *mcp.Server, port, metricsPort
 		return mcpServer
 	}, nil)
 
+	// Streamable HTTP at /mcp is what the cluster's MCP gateway federates. It is
+	// stateless: the server is read-only and never asks the client anything, so
+	// any replica can answer any request (no session affinity needed).
+	streamable := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		return mcpServer
+	}, &mcp.StreamableHTTPOptions{Stateless: true})
+
 	mux := http.NewServeMux()
+	mux.Handle("/mcp", observability.InstrumentHandler("mcp", streamable))
+	// Legacy HTTP+SSE transport for older clients.
 	mux.Handle("/", observability.InstrumentHandler("mcp", handler))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

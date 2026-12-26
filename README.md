@@ -8,7 +8,7 @@ MCP server for querying Strava activities via LLMs. Designed with AI-first princ
 - Single athlete: syncs one configured Strava athlete (`--athlete-id`) and rejects any other credentials
 - Background delta sync, zone sync, athlete profile sync, and token rotation as Temporal schedules
 - 16 intent-based MCP tools with AI-friendly insights
-- HTTP/SSE transport (LM Studio) or stdio (Claude Desktop)
+- Streamable HTTP at `/mcp` (stateless, what an MCP gateway federates), legacy HTTP/SSE at `/` (LM Studio), or stdio (Claude Desktop)
 - Zone data sync (requires Strava Summit subscription)
 - Prometheus metrics and Kubernetes health probes
 - Helm chart for server, Temporal worker, and migration Job
@@ -200,7 +200,7 @@ start only after it succeeds.
 
 The chart creates:
 
-- a server Deployment for MCP HTTP/SSE
+- a server Deployment for MCP (streamable HTTP at `/mcp`, legacy SSE at `/`)
 - a pre-install/pre-upgrade migration Job (plus the chart-rendered DB Secret it needs,
   as an earlier hook; see the chart README)
 - a Service exposing `http` and `metrics` ports
