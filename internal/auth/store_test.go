@@ -251,7 +251,7 @@ func newManager(store TokenStore, refresh func(c *counters, refreshToken string)
 	m.Now = func() time.Time { return now }
 	m.Poll = time.Millisecond
 	m.Wait = 50 * time.Millisecond
-	m.Refresh = func(_, _, rt string) (*TokenResponse, error) {
+	m.Refresh = func(_ context.Context, _, _, rt string) (*TokenResponse, error) {
 		c.refreshes++
 		return refresh(c, rt)
 	}

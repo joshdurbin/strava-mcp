@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"errors"
 	"context"
 	"database/sql"
 	"fmt"
@@ -149,11 +150,11 @@ func (s *Service) SyncZonesForActivity(ctx context.Context, activityID int64) er
 	zones, err := s.client.FetchActivityZones(ctx, activityID)
 	if err != nil {
 		// Propagate premium required error so caller can handle it
-		if err == strava.ErrPremiumRequired {
+		if errors.Is(err, strava.ErrPremiumRequired) {
 			return ErrPremiumRequired
 		}
 		// Propagate rate limit error
-		if err == strava.ErrRateLimited {
+		if errors.Is(err, strava.ErrRateLimited) {
 			return ErrRateLimited
 		}
 		return fmt.Errorf("fetching zones: %w", err)
@@ -226,11 +227,11 @@ func (s *Service) SyncZones(ctx context.Context, batchSize int, progress ZoneSyn
 
 		if err := s.SyncZonesForActivity(ctx, id); err != nil {
 			// If premium is required, stop immediately and return the error
-			if err == ErrPremiumRequired {
+			if errors.Is(err, ErrPremiumRequired) {
 				return synced, ErrPremiumRequired
 			}
 			// If rate limited multiple times in a row, stop this batch
-			if err == ErrRateLimited {
+			if errors.Is(err, ErrRateLimited) {
 				consecutiveRateLimits++
 				if consecutiveRateLimits >= maxConsecutiveRateLimits {
 					logging.Warn("stopping zone sync batch due to repeated rate limiting",
@@ -239,6 +240,13 @@ func (s *Service) SyncZones(ctx context.Context, batchSize int, progress ZoneSyn
 					return synced, ErrRateLimited
 				}
 				continue
+			}
+			// Credential failures are permanent for every remaining activity:
+			// surface them so the caller can fail the batch non-retryably
+			// instead of recording a silent "success" with zero synced.
+			var statusErr *strava.StatusError
+			if errors.As(err, &statusErr) && (statusErr.StatusCode == 401 || statusErr.StatusCode == 403) {
+				return synced, err
 			}
 			// Log but continue - some activities may not have zone data
 			logging.Warn("failed to sync zones", "activity_id", id, "error", err)

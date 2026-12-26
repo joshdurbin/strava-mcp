@@ -129,37 +129,39 @@ func (a *Activities) LoadSyncWatermark(ctx context.Context) (time.Time, error) {
 // athlete. The result is cached per access token so the extra API request is
 // paid once per token rotation, not once per workflow run. A mismatch is a
 // non-retryable error: it is permanent configuration drift, not a transient
-// failure.
-func (a *Activities) VerifyAthlete(ctx context.Context) error {
+// failure. Quota pressure is a typed Deferral result, never an error (ADR
+// 0003), so the workflow decides whether to sleep or stop for the day.
+func (a *Activities) VerifyAthlete(ctx context.Context) (VerifyAthleteResult, error) {
 	if a.deps.AthleteID <= 0 {
-		return sdktemporal.NewNonRetryableApplicationError("athlete id is not configured", AthleteMismatchErrorType, nil)
+		return VerifyAthleteResult{}, sdktemporal.NewNonRetryableApplicationError("athlete id is not configured", AthleteMismatchErrorType, nil)
 	}
 
 	client, err := a.client(ctx)
 	if err != nil {
-		return fmt.Errorf("obtaining access token: %w", err)
+		return VerifyAthleteResult{}, fmt.Errorf("obtaining access token: %w", err)
 	}
 
 	a.mu.Lock()
 	verified := a.verifiedToken == a.clientToken && a.verifiedToken != ""
 	a.mu.Unlock()
 	if verified {
-		return nil
+		return VerifyAthleteResult{}, nil
 	}
 
 	if deferral := a.proactiveDeferral(); deferral != nil {
-		// Retryable: the activity retry policy backs off; quota waits
-		// belong to the page activities, but never spend the last request.
-		return fmt.Errorf("verifying athlete deferred: %s", deferral.String())
+		return VerifyAthleteResult{Deferral: deferral}, nil
 	}
 
 	athlete, rateLimit, err := client.FetchAthlete(ctx)
 	a.recordRateLimit(rateLimit)
+	if errors.Is(err, strava.ErrRateLimited) {
+		return VerifyAthleteResult{Deferral: a.rateLimitDeferral(rateLimit)}, nil
+	}
 	if err != nil {
-		return classifyAPIError(fmt.Errorf("fetching athlete: %w", err))
+		return VerifyAthleteResult{}, classifyAPIError(fmt.Errorf("fetching athlete: %w", err))
 	}
 	if athlete.ID != a.deps.AthleteID {
-		return sdktemporal.NewNonRetryableApplicationError(
+		return VerifyAthleteResult{}, sdktemporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("credentials belong to athlete %d, configured athlete is %d", athlete.ID, a.deps.AthleteID),
 			AthleteMismatchErrorType, nil)
 	}
@@ -167,7 +169,13 @@ func (a *Activities) VerifyAthlete(ctx context.Context) error {
 	a.mu.Lock()
 	a.verifiedToken = a.clientToken
 	a.mu.Unlock()
-	return nil
+	return VerifyAthleteResult{}, nil
+}
+
+// VerifyAthleteResult carries a quota deferral instead of an error; a nil
+// Deferral means the credentials were verified (or already cached).
+type VerifyAthleteResult struct {
+	Deferral *RateLimitDeferral
 }
 
 // rateLimitBufferCopy mirrors the strava package's internal buffer so the
@@ -251,6 +259,7 @@ func (a *Activities) SyncAthleteSnapshot(ctx context.Context) (AthleteSnapshotRe
 // typed deferral when the response headers show we are approaching either
 // budget (the fetched page is still saved).
 func (a *Activities) SyncActivityPage(ctx context.Context, page int, afterEpoch int64) (SyncPageResult, error) {
+	sdkactivity.RecordHeartbeat(ctx, 0)
 	if deferral := a.proactiveDeferral(); deferral != nil {
 		logging.Logger.Info().Str("deferral", deferral.String()).
 			Int("page", page).
@@ -413,8 +422,9 @@ func (a *Activities) RefreshTokenIfNeeded(ctx context.Context) (TokenRefreshResu
 		}
 		var retrieveErr *oauth2.RetrieveError
 		if errors.As(err, &retrieveErr) && retrieveErr.Response != nil &&
-			retrieveErr.Response.StatusCode >= 400 && retrieveErr.Response.StatusCode < 500 {
+			isRefreshRejection(retrieveErr.Response.StatusCode) {
 			// Strava rejected the refresh token: permanent until re-bootstrap.
+			// Other statuses (429, 5xx) are transient and retry.
 			return TokenRefreshResult{}, sdktemporal.NewNonRetryableApplicationError(
 				"strava rejected the refresh token; run `strava-mcp auth bootstrap`", ClientErrorType, err)
 		}
@@ -430,6 +440,12 @@ func (a *Activities) RefreshTokenIfNeeded(ctx context.Context) (TokenRefreshResu
 		logging.Logger.Info().Msg("token refreshed and stored")
 	}
 	return TokenRefreshResult{Refreshed: refreshed}, nil
+}
+
+// isRefreshRejection reports whether a token-endpoint status means the
+// credentials themselves were refused (400 invalid_grant, 401, 403).
+func isRefreshRejection(status int) bool {
+	return status == 400 || status == 401 || status == 403
 }
 
 // TokenRefreshResult is the success payload of RefreshTokenIfNeeded.

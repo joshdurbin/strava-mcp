@@ -146,13 +146,13 @@ field on purpose.
 
 ## Metrics
 
-- Server: `/metrics` + `/healthz` + `/readyz` on `server.metricsPort`.
+- Server: `/healthz` + `/readyz` on the MCP port; `/metrics` on `server.metricsPort`.
 - Worker: `/metrics` + `/healthz` on `temporalWorker.metricsPort` (started
   after Temporal connect, so readiness is meaningful).
 - Key worker counters: `strava_mcp_sync_runs_total`,
   `strava_mcp_activities_saved_total`, `strava_mcp_zone_sync_batches_total`,
   `strava_mcp_token_refresh_total`, `strava_mcp_secret_rotations_total`
-  (`patched`/`pending`/`error`), `strava_mcp_last_successful_sync_timestamp_seconds`.
+  (`patched`/`error`), `strava_mcp_last_successful_sync_timestamp_seconds`.
   Temporal SDK metrics additionally report workflow/activity failure counts.
 
 ## Migration Job

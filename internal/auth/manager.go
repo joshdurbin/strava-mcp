@@ -13,7 +13,7 @@ import (
 type Locker func(ctx context.Context, fn func() error) (acquired bool, err error)
 
 // RefreshFunc exchanges a refresh token for a new token set.
-type RefreshFunc func(clientID, clientSecret, refreshToken string) (*TokenResponse, error)
+type RefreshFunc func(ctx context.Context, clientID, clientSecret, refreshToken string) (*TokenResponse, error)
 
 // Manager hands out valid access tokens and rotates them. Strava rotates
 // refresh tokens on every refresh, so exactly one process may refresh at a
@@ -115,7 +115,7 @@ func (m *Manager) RefreshIfNeeded(ctx context.Context, window time.Duration) (re
 			return nil
 		}
 
-		tokens, err := m.Refresh(snap.ClientID, snap.ClientSecret, snap.RefreshToken)
+		tokens, err := m.Refresh(ctx, snap.ClientID, snap.ClientSecret, snap.RefreshToken)
 		if err != nil {
 			return err
 		}

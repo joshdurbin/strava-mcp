@@ -27,7 +27,7 @@ func newEnv(t *testing.T) *testsuite.TestWorkflowEnvironment {
 
 func TestSyncDelta_PagesUntilEmpty(t *testing.T) {
 	env := newEnv(t)
-	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(nil)
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(VerifyAthleteResult{}, nil)
 	env.OnActivity(ActivityLoadSyncWatermark, mock.Anything).Return(time.Time{}, nil)
 	env.OnActivity(ActivitySyncActivityPage, mock.Anything, 1, int64(0)).Return(SyncPageResult{Fetched: 200, Saved: 200}, nil)
 	env.OnActivity(ActivitySyncActivityPage, mock.Anything, 2, int64(0)).Return(SyncPageResult{Fetched: 3, Saved: 3}, nil)
@@ -43,7 +43,7 @@ func TestSyncDelta_PagesUntilEmpty(t *testing.T) {
 func TestSyncDelta_RateLimitDeferral(t *testing.T) {
 	env := newEnv(t)
 	wait := 7 * time.Minute
-	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(nil)
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(VerifyAthleteResult{}, nil)
 	env.OnActivity(ActivityLoadSyncWatermark, mock.Anything).Return(time.Time{}, nil)
 
 	defer1 := &RateLimitDeferral{Budget: BudgetFifteenMin, Wait: wait}
@@ -62,7 +62,7 @@ func TestSyncDelta_RateLimitDeferral(t *testing.T) {
 
 func TestSyncDelta_DailyDeferralStopsRun(t *testing.T) {
 	env := newEnv(t)
-	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(nil)
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(VerifyAthleteResult{}, nil)
 	env.OnActivity(ActivityLoadSyncWatermark, mock.Anything).Return(time.Time{}, nil)
 	env.OnActivity(ActivitySyncActivityPage, mock.Anything, 1, int64(0)).
 		Return(SyncPageResult{Deferral: &RateLimitDeferral{Budget: BudgetDaily, Wait: 5 * time.Hour}}, nil).Once()
@@ -74,7 +74,7 @@ func TestSyncDelta_DailyDeferralStopsRun(t *testing.T) {
 
 func TestSyncDelta_ContinuesAsNew(t *testing.T) {
 	env := newEnv(t)
-	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(nil)
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(VerifyAthleteResult{}, nil)
 	env.OnActivity(ActivityLoadSyncWatermark, mock.Anything).Return(time.Time{}, nil)
 	env.OnActivity(ActivitySyncActivityPage, mock.Anything, mock.Anything, int64(0)).Return(SyncPageResult{Fetched: 200, Saved: 200}, nil)
 
@@ -88,7 +88,7 @@ func TestSyncDelta_ContinuesAsNew(t *testing.T) {
 func TestSyncDelta_AthleteMismatchFailsFast(t *testing.T) {
 	env := newEnv(t)
 	env.OnActivity(ActivityVerifyAthlete, mock.Anything).
-		Return(sdktemporal.NewNonRetryableApplicationError("wrong athlete", AthleteMismatchErrorType, nil))
+		Return(VerifyAthleteResult{}, sdktemporal.NewNonRetryableApplicationError("wrong athlete", AthleteMismatchErrorType, nil))
 
 	env.ExecuteWorkflow(SyncDeltaWorkflow, SyncDeltaInput{})
 	require.Error(t, env.GetWorkflowError())
@@ -98,7 +98,7 @@ func TestSyncDelta_AthleteMismatchFailsFast(t *testing.T) {
 
 func TestSyncDelta_PermanentErrorsAreNotRetried(t *testing.T) {
 	env := newEnv(t)
-	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(nil)
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(VerifyAthleteResult{}, nil)
 	env.OnActivity(ActivityLoadSyncWatermark, mock.Anything).Return(time.Time{}, nil)
 	env.OnActivity(ActivitySyncActivityPage, mock.Anything, 1, int64(0)).
 		Return(SyncPageResult{}, classifyAPIError(&strava.StatusError{StatusCode: 401}))
@@ -110,7 +110,7 @@ func TestSyncDelta_PermanentErrorsAreNotRetried(t *testing.T) {
 
 func TestSyncDelta_TransientErrorsRetry(t *testing.T) {
 	env := newEnv(t)
-	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(nil)
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(VerifyAthleteResult{}, nil)
 	env.OnActivity(ActivityLoadSyncWatermark, mock.Anything).Return(time.Time{}, nil)
 	env.OnActivity(ActivitySyncActivityPage, mock.Anything, 1, int64(0)).Return(SyncPageResult{}, errors.New("connection reset")).Twice()
 	env.OnActivity(ActivitySyncActivityPage, mock.Anything, 1, int64(0)).Return(SyncPageResult{}, nil).Once()
@@ -154,7 +154,7 @@ func TestTokenRefresh_TransientErrorRetries(t *testing.T) {
 
 func TestZoneSync_PremiumStopsEarly(t *testing.T) {
 	env := newEnv(t)
-	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(nil)
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(VerifyAthleteResult{}, nil)
 	env.OnActivity(ActivityCountActivitiesWithoutZones, mock.Anything).Return(int64(100), nil)
 	env.OnActivity(ActivitySyncZoneBatch, mock.Anything, zoneBatchSize).Return(ZoneBatchResult{PremiumRequired: true}, nil).Once()
 
@@ -173,4 +173,43 @@ func TestAthleteSync_DeferralEndsRunWithoutSleeping(t *testing.T) {
 	env.ExecuteWorkflow(AthleteSyncWorkflow)
 	require.NoError(t, env.GetWorkflowError())
 	require.Less(t, env.Now().Sub(start), time.Minute)
+}
+
+// Quota pressure while verifying the athlete is a typed deferral: a 15-minute
+// one sleeps and retries, a daily one ends the run without error or syncing.
+func TestSyncDelta_VerifyDeferralSleepsThenProceeds(t *testing.T) {
+	env := newEnv(t)
+	wait := 9 * time.Minute
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).
+		Return(VerifyAthleteResult{Deferral: &RateLimitDeferral{Budget: BudgetFifteenMin, Wait: wait}}, nil).Once()
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).Return(VerifyAthleteResult{}, nil).Once()
+	env.OnActivity(ActivityLoadSyncWatermark, mock.Anything).Return(time.Time{}, nil)
+	env.OnActivity(ActivitySyncActivityPage, mock.Anything, 1, int64(0)).Return(SyncPageResult{}, nil)
+
+	start := env.Now()
+	env.ExecuteWorkflow(SyncDeltaWorkflow, SyncDeltaInput{})
+	require.NoError(t, env.GetWorkflowError())
+	require.GreaterOrEqual(t, env.Now().Sub(start), wait)
+	env.AssertNumberOfCalls(t, ActivityVerifyAthlete, 2)
+}
+
+func TestSyncDelta_VerifyDailyDeferralStopsQuietly(t *testing.T) {
+	env := newEnv(t)
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).
+		Return(VerifyAthleteResult{Deferral: &RateLimitDeferral{Budget: BudgetDaily, Wait: time.Hour}}, nil)
+
+	env.ExecuteWorkflow(SyncDeltaWorkflow, SyncDeltaInput{})
+	require.NoError(t, env.GetWorkflowError())
+	env.AssertNumberOfCalls(t, ActivityVerifyAthlete, 1)
+	env.AssertNotCalled(t, ActivitySyncActivityPage, mock.Anything, mock.Anything, mock.Anything)
+}
+
+func TestZoneSync_VerifyDailyDeferralStopsQuietly(t *testing.T) {
+	env := newEnv(t)
+	env.OnActivity(ActivityVerifyAthlete, mock.Anything).
+		Return(VerifyAthleteResult{Deferral: &RateLimitDeferral{Budget: BudgetDaily, Wait: time.Hour}}, nil)
+
+	env.ExecuteWorkflow(ZoneSyncWorkflow)
+	require.NoError(t, env.GetWorkflowError())
+	env.AssertNotCalled(t, ActivityCountActivitiesWithoutZones, mock.Anything)
 }

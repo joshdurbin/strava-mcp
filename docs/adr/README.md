@@ -19,3 +19,4 @@ Format: **Context**, **Decision**, **Consequences**. Status is *Accepted* unless
 | [0011](0011-read-only-server-no-live-strava-tools.md) | The MCP server is read-only and serves synced data only |
 | [0012](0012-postgres-strftime-compat-shim.md) | Keep SQLite-flavoured strftime queries behind a Postgres shim |
 | [0013](0013-credentials-only-in-kubernetes-secret.md) | Strava credentials live only in the Kubernetes Secret, read through the API |
+| [0014](0014-workflow-versioning-and-quota-results.md) | Workflow changes are versioned; quota is a typed result everywhere |

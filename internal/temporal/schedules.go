@@ -37,7 +37,7 @@ type ScheduleConfig struct {
 	Args []any
 }
 
-// ManagedSchedules returns the three schedules the Strava sync needs,
+// ManagedSchedules returns the four schedules the Strava sync needs,
 // mirroring the legacy ticker intervals (delta + zones on the sync interval,
 // token refresh on its own interval).
 func ManagedSchedules(taskQueue string, syncInterval, tokenRefreshInterval time.Duration) []ScheduleConfig {

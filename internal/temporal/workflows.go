@@ -48,6 +48,45 @@ func defaultActivityOptions() workflow.ActivityOptions {
 	}
 }
 
+// pageActivityOptions is for SyncActivityPage, which heartbeats while saving
+// rows; the heartbeat timeout catches a hung page well before StartToClose.
+func pageActivityOptions() workflow.ActivityOptions {
+	opts := defaultActivityOptions()
+	opts.HeartbeatTimeout = 2 * time.Minute
+	return opts
+}
+
+// maxVerifyDeferrals bounds how many 15-minute quota windows a workflow
+// waits through just to verify the athlete before giving up until the next
+// schedule tick.
+const maxVerifyDeferrals = 4
+
+// verifyAthlete runs the VerifyAthlete activity and applies the same quota
+// policy as the page activities: sleep out a 15-minute deferral, stop for
+// the day on a daily one. proceed is false when the run should end quietly.
+func verifyAthlete(ctx workflow.Context) (proceed bool, err error) {
+	vctx := workflow.WithActivityOptions(ctx, quickActivityOptions())
+	for attempt := 0; attempt < maxVerifyDeferrals; attempt++ {
+		var res VerifyAthleteResult
+		if err := workflow.ExecuteActivity(vctx, ActivityVerifyAthlete).Get(ctx, &res); err != nil {
+			return false, err
+		}
+		if res.Deferral == nil {
+			return true, nil
+		}
+		workflow.GetLogger(ctx).Info("athlete verification deferred by rate limit",
+			"budget", string(res.Deferral.Budget),
+			"wait_seconds", int(res.Deferral.Wait.Seconds()))
+		if res.Deferral.Budget == BudgetDaily {
+			return false, nil
+		}
+		if err := workflow.Sleep(ctx, res.Deferral.Wait); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
 func quickActivityOptions() workflow.ActivityOptions {
 	opts := defaultActivityOptions()
 	opts.StartToCloseTimeout = 30 * time.Second
@@ -119,12 +158,16 @@ func SyncDeltaWorkflow(ctx workflow.Context, in SyncDeltaInput) error {
 func runSyncDelta(ctx workflow.Context, in SyncDeltaInput) error {
 	logger := workflow.GetLogger(ctx)
 	actx := workflow.WithActivityOptions(ctx, defaultActivityOptions())
+	pctx := workflow.WithActivityOptions(ctx, pageActivityOptions())
 
 	if !in.Started {
 		// Pin the sync to the configured athlete before spending quota.
-		vctx := workflow.WithActivityOptions(ctx, quickActivityOptions())
-		if err := workflow.ExecuteActivity(vctx, ActivityVerifyAthlete).Get(ctx, nil); err != nil {
+		proceed, err := verifyAthlete(ctx)
+		if err != nil {
 			return err
+		}
+		if !proceed {
+			return nil
 		}
 
 		var watermark time.Time
@@ -149,7 +192,7 @@ func runSyncDelta(ctx workflow.Context, in SyncDeltaInput) error {
 		}
 
 		var result SyncPageResult
-		if err := workflow.ExecuteActivity(actx, ActivitySyncActivityPage, in.NextPage, in.AfterEpoch).Get(ctx, &result); err != nil {
+		if err := workflow.ExecuteActivity(pctx, ActivitySyncActivityPage, in.NextPage, in.AfterEpoch).Get(ctx, &result); err != nil {
 			return err
 		}
 		pages++
@@ -212,9 +255,12 @@ func ZoneSyncWorkflow(ctx workflow.Context) error {
 func runZoneSync(ctx workflow.Context) (string, error) {
 	logger := workflow.GetLogger(ctx)
 
-	vctx := workflow.WithActivityOptions(ctx, quickActivityOptions())
-	if err := workflow.ExecuteActivity(vctx, ActivityVerifyAthlete).Get(ctx, nil); err != nil {
+	proceed, err := verifyAthlete(ctx)
+	if err != nil {
 		return "error", err
+	}
+	if !proceed {
+		return "success", nil
 	}
 
 	var remaining int64

@@ -141,7 +141,8 @@ func Authenticate(ctx context.Context, clientID, clientSecret string) (*TokenRes
 }
 
 // RefreshAccessToken refreshes an expired access token using oauth2 library
-func RefreshAccessToken(clientID, clientSecret, refreshToken string) (*TokenResponse, error) {
+// The request honours ctx (Temporal cancellation) and a 30s HTTP timeout.
+func RefreshAccessToken(ctx context.Context, clientID, clientSecret, refreshToken string) (*TokenResponse, error) {
 	config := StravaOAuthConfig(clientID, clientSecret)
 
 	// Create an expired token with the refresh token
@@ -151,7 +152,7 @@ func RefreshAccessToken(clientID, clientSecret, refreshToken string) (*TokenResp
 	}
 
 	// Use TokenSource to refresh
-	ctx := context.Background()
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: 30 * time.Second})
 	tokenSource := config.TokenSource(ctx, oldToken)
 
 	newToken, err := tokenSource.Token()
