@@ -17,6 +17,9 @@ serviceAccount:
 podAnnotations: {}
 podSecurityContext:
   runAsNonRoot: true
+  # The image runs as 65532; fsGroup makes the projected secret files group-readable by it
+  # (without it the 0400 root-owned file is unreadable and the app reports the URL as unset).
+  fsGroup: 65532
   seccompProfile:
     type: RuntimeDefault
 

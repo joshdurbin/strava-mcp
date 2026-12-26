@@ -54,7 +54,7 @@ rather than a stuck ContainerCreating.
 {{- define "strava-mcp.secretVolume" -}}
 - name: strava-secrets
   projected:
-    defaultMode: 0400
+    defaultMode: 0440
     sources:
       - secret:
           name: {{ default (printf "%s-db" (include "strava-mcp.fullname" .)) .Values.postgres.existingSecret }}
