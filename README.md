@@ -5,8 +5,9 @@ MCP server for querying Strava activities via LLMs. Designed with AI-first princ
 ## Features
 
 - Activities synced to Postgres (CloudNativePG) by Temporal workflows
-- Background delta sync, zone sync, and token rotation as Temporal schedules
-- 11 intent-based MCP tools with AI-friendly insights
+- Single athlete: syncs one configured Strava athlete (`--athlete-id`) and rejects any other credentials
+- Background delta sync, zone sync, athlete profile sync, and token rotation as Temporal schedules
+- 12 intent-based MCP tools with AI-friendly insights
 - HTTP/SSE transport (LM Studio) or stdio (Claude Desktop)
 - Zone data sync (requires Strava Summit subscription)
 - Prometheus metrics and Kubernetes health probes
@@ -37,11 +38,16 @@ make build
 go build -o strava-mcp .
 ```
 
-### 3. Authenticate (first run)
+### 3. Migrate and authenticate (first run)
+
+`migrate up` is the only command that changes the schema. `serve`, `temporal worker`
+and `auth bootstrap` refuse to start against an out-of-date schema (they tell you to
+run it), so a rolling deploy can never race on DDL.
 
 ```bash
-STRAVA_MCP_DATABASE_URL='postgres://user:pass@localhost:5432/strava?sslmode=disable' \
-  ./strava-mcp auth bootstrap
+export STRAVA_MCP_DATABASE_URL='postgres://user:pass@localhost:5432/strava?sslmode=disable'
+./strava-mcp migrate up
+./strava-mcp auth bootstrap
 ```
 
 This opens a browser window for Strava OAuth. Credentials and tokens are stored in Postgres. `auth bootstrap` is the only interactive command — `serve`/`temporal worker` fail fast with an actionable error when no auth state exists. In cluster deployments the token set lives in a pre-created Kubernetes auth Secret instead; `auth bootstrap --kube-secret <name>` can patch the token keys into it via `kubectl`.
@@ -62,7 +68,6 @@ Flags:
   -h, --help                         help for strava-mcp
       --metrics-port int             Prometheus metrics port (0 serves /metrics on MCP port)
   -p, --port int                     MCP server port (0 for stdio mode) (default 8080)
-      --skip-migrations              skip database migrations on startup
       --sync-interval duration       activity delta-sync interval consumed by `temporal schedule apply` (default 15m0s)
       --token-refresh-interval duration   token-refresh interval consumed by `temporal schedule apply` (default 30m0s)
   -v, --verbose count                increase verbosity (-v for debug, -vv for trace with HTTP headers)
@@ -101,7 +106,7 @@ blocking in place, stops the day's work at the daily limit, and resumes after
 the UTC midnight reset.
 
 Secret settings (`STRAVA_MCP_DATABASE_URL` and the `STRAVA_CLIENT_*` /
-`STRAVA_TOKEN` / `STRAVA_REFRESH_TOKEN` keys) can alternatively be provided
+`STRAVA_ACCESS_TOKEN` / `STRAVA_REFRESH_TOKEN` / `STRAVA_TOKEN_EXPIRES_AT` keys) can alternatively be provided
 as read-only files — one file per key, named after the key — under the
 secrets directory (default `/run/secrets`, override with
 `STRAVA_MCP_SECRETS_DIR`). In the cluster the chart mounts the pre-created
@@ -162,7 +167,7 @@ The Kubernetes deployment separates the read/query interface from the sync loop:
 ```text
 strava-mcp serve         # MCP HTTP/SSE server (read-only), health probes, metrics
 strava-mcp temporal worker   # delta sync, zone sync, token rotation (Temporal-scheduled)
-strava-mcp migrate up    # one-time schema migration job
+strava-mcp migrate up    # schema migration (Helm hook Job; runs before serve/worker roll)
 ```
 
 Create the required secrets. The auth Secret is **pre-created and deliberately
@@ -189,16 +194,22 @@ the same Secret without touching the client-credential keys:
 ./strava-mcp auth bootstrap --kube-secret strava-mcp-auth --kube-namespace strava-mcp
 ```
 
-Install with Helm:
+Install with Helm (pin the image tag; `athlete.id` is the Strava athlete to sync):
 
 ```bash
-helm install strava-mcp charts/strava-mcp
+helm upgrade --install strava-mcp charts/strava-mcp -f charts/strava-mcp/values-k3s.yaml \
+  --set image.tag=sha-<short> --set athlete.id=<strava-athlete-id>
+strava-mcp temporal schedule apply --temporal-address=<frontend:7233>   # once; idempotent
 ```
+
+The migration Job runs first (Helm pre-install/pre-upgrade hook) and the server and worker
+start only after it succeeds.
 
 The chart creates:
 
 - a server Deployment for MCP HTTP/SSE
-- a pre-install/pre-upgrade migration Job
+- a pre-install/pre-upgrade migration Job (plus the ServiceAccount and chart-rendered DB
+  Secret it needs, as earlier hooks; see the chart README)
 - a Service exposing `http` and `metrics` ports
 - optional Ingress and ServiceMonitor
 - optional Temporal worker Deployment (`temporalWorker.enabled`; start it and
@@ -218,7 +229,7 @@ helm upgrade --install strava-mcp charts/strava-mcp \
   --set metrics.serviceMonitor.enabled=true
 ```
 
-The app exports Go/process metrics plus Strava sync counters, token refresh counters, HTTP request metrics, and last successful sync timestamps.
+The app exports Go/process metrics plus Strava sync counters, token refresh and secret-rotation counters, HTTP request metrics, and last successful sync timestamps. The Temporal worker additionally exports the Temporal SDK's client and worker metrics (poll/request latency, schedule-to-start latency, task failures) as `strava_mcp_*`.
 
 ## Container Images
 
@@ -228,7 +239,7 @@ Images publish to GitHub Container Registry from GitHub Actions:
 ghcr.io/joshdurbin/strava-mcp:<branch|tag|sha>
 ```
 
-The Docker workflow publishes on pushes to `main` and version tags matching `v*`.
+The Docker workflow builds a multi-arch (amd64 + arm64) image on pushes to `main` and version tags matching `v*`; pull requests build amd64 only and do not push. Tags are the branch name, the git tag, and `sha-<short>`. Pin a release or `sha-` tag in Helm: the default `IfNotPresent` pull policy will not re-pull a moving tag such as `main`. See the chart README for private-package pull secrets.
 
 ## Example Questions
 
@@ -319,10 +330,12 @@ All tools return structured responses with:
 make build           # Build binary
 make test            # Run tests
 make test-cover      # Run tests with coverage
-make test-postgres   # Postgres-backed tests (skips without STRAVA_MCP_TEST_DATABASE_URL)
+make test-postgres   # Postgres-backed tests: auth, sync, migrations (skip without STRAVA_MCP_TEST_DATABASE_URL)
 make test-integration # test-postgres + the build-tagged sync integration suite
 make generate        # Regenerate sqlc code
 make vet             # Run go vet
+make lint            # go vet + Temporal workflowcheck (workflow determinism)
+make helm-lint       # Lint the chart
 make deps            # Tidy dependencies
 ```
 
@@ -333,9 +346,14 @@ Migration files live in `sql/postgres/migrations/` as SQL files with
 `-- +goose Up` and `-- +goose Down` annotations. Postgres is the only supported
 engine.
 
-Migrations run automatically on startup unless `--skip-migrations` is set. In
-Kubernetes the Helm chart also runs `strava-mcp migrate up` as a
-pre-install/pre-upgrade hook.
+Migrations never run implicitly. `strava-mcp migrate up` is the only command that
+applies them (a Postgres advisory lock serializes concurrent runs); `serve`,
+`temporal worker` and `auth bootstrap` only verify the schema is current and exit
+with an error naming `migrate up` otherwise. In Kubernetes the chart runs it as a
+pre-install/pre-upgrade hook Job, so the new version's schema is in place before the
+new server and worker start. Migrations are forward-only and should stay compatible
+with the previous release's code for the duration of a rollout (add columns/tables;
+drop or rename in a later release).
 
 ## License
 

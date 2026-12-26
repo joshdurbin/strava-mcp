@@ -32,7 +32,6 @@ type RuntimeConfig struct {
 	MetricsPort          int
 	SyncInterval         time.Duration
 	TokenRefreshInterval time.Duration
-	SkipMigrations       bool
 }
 
 // Serve runs the MCP server (HTTP/SSE or stdio) against the configured
@@ -42,11 +41,14 @@ func Serve(cfg *RuntimeConfig) error {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	sqlDB, err := openDatabase(ctx, cfg, true)
+	sqlDB, err := openDatabase(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer sqlDB.Close()
+	if err := db.EnsureSchemaCurrent(ctx, sqlDB); err != nil {
+		return err
+	}
 
 	srv := server.New(db.New(sqlDB))
 	if cfg.MCPPort > 0 {
@@ -56,15 +58,23 @@ func Serve(cfg *RuntimeConfig) error {
 	return srv.Run(ctx)
 }
 
+// MigrateUp applies pending schema migrations and exits. It is the only role
+// that changes the schema; in-cluster it runs as the Helm pre-install /
+// pre-upgrade hook Job before serve and worker roll.
 func MigrateUp(cfg *RuntimeConfig) error {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	sqlDB, err := openDatabase(ctx, cfg, true)
+	sqlDB, err := openDatabase(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	return sqlDB.Close()
+	defer sqlDB.Close()
+	if err := db.Migrate(ctx, sqlDB); err != nil {
+		return err
+	}
+	logging.Logger.Info().Msg("migrations applied")
+	return nil
 }
 
 // openDatabase resolves the Postgres connection string (projected secret
@@ -72,20 +82,18 @@ func MigrateUp(cfg *RuntimeConfig) error {
 // opens the pool, optionally running goose migrations. Postgres is the only
 // supported engine (PLAN.md §2); a missing URL fails fast with an actionable
 // message instead of silently opening a local database (§3.1).
-func openDatabase(ctx context.Context, cfg *RuntimeConfig, migrations bool) (*sql.DB, error) {
+func openDatabase(ctx context.Context, cfg *RuntimeConfig) (*sql.DB, error) {
 	databaseURL := resolveSetting("STRAVA_MCP_DATABASE_URL")
 	if databaseURL == "" {
 		databaseURL = cfg.DatabaseURL
 	}
-	migrate := migrations && !cfg.SkipMigrations
 
 	logging.Logger.Info().
-		Bool("migrations", migrate).
 		Int("mcp_port", cfg.MCPPort).
 		Int("metrics_port", cfg.MetricsPort).
 		Msg("starting strava-mcp")
 
-	sqlDB, err := db.Open(ctx, databaseURL, migrate)
+	sqlDB, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		observability.DatabaseOpen.WithLabelValues("postgres").Set(0)
 		return nil, err

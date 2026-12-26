@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - main
-      # Deployable before the migration lands on main.
-      - postgres-temporal-migration
     tags:
       - v*
   # PRs build (amd64 only, no push) to catch Dockerfile breakage early.

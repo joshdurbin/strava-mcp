@@ -107,11 +107,14 @@ func TemporalWorker(cfg *RuntimeConfig) error {
 	ctx, cancel := signalContext()
 	defer cancel()
 
-	sqlDB, err := openDatabase(ctx, cfg, true)
+	sqlDB, err := openDatabase(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer sqlDB.Close()
+	if err := db.EnsureSchemaCurrent(ctx, sqlDB); err != nil {
+		return err
+	}
 
 	if athleteID <= 0 {
 		return fmt.Errorf("--athlete-id (STRAVA_MCP_ATHLETE_ID) is required: this server syncs exactly one athlete")

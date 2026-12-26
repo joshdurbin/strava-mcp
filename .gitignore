@@ -20,7 +20,10 @@ coverage.out
 # IDE
 .idea/
 .vscode/
-.claude/
+# Local Claude settings stay private; shared project skills and settings.json are tracked.
+.claude/*
+!.claude/skills/
+!.claude/settings.json
 .cursor/
 
 # OS

@@ -1,0 +1,22 @@
+---
+name: helm-chart-change
+description: Use when editing anything under charts/strava-mcp: templates, values, schema, hooks, or the Dockerfile/Docker workflow that the chart deploys.
+---
+
+# Changing the Helm chart
+
+Read `docs/adr/0004`, `0005`, `0010` and `charts/strava-mcp/README.md` first.
+
+## Rules
+- **Secrets policy:** the chart never renders Strava credentials or tokens; they live in the pre-created auth Secret (`auth.existingSecret`). `values.schema.json` has `additionalProperties: false` and rejects plaintext token fields — keep it that way. All workloads read secrets as the read-only projected volume at `/run/secrets`, never env vars or flags.
+- **Hook ordering:** the migration Job is `pre-install,pre-upgrade` (weight 0). Anything it needs on a fresh install (ServiceAccount, chart-rendered DB Secret) must be a hook with a lower weight. Hook resources are not deleted by `helm uninstall`.
+- New values: add to `values.yaml`, `values.schema.json` (types/required), the chart README table, and `values-k3s.yaml` if the Pi profile differs. Required config uses `{{ if not ... }}{{ fail "..." }}{{ end }}` (Helm's `required` accepts `0`).
+- Every pod spec (serve, worker, migration Job) gets `imagePullSecrets`.
+- Pin image tags (`sha-<short>`/`vX.Y.Z`); `IfNotPresent` won't re-pull moving tags.
+
+## Verify
+```sh
+helm lint charts/strava-mcp --set athlete.id=1
+helm template x charts/strava-mcp -f charts/strava-mcp/values-k3s.yaml --set athlete.id=1
+helm template x charts/strava-mcp --set temporalWorker.enabled=true   # must FAIL: athlete.id required
+```

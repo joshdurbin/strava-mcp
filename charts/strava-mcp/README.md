@@ -78,7 +78,9 @@ kubectl create secret generic strava-mcp-auth \
 The migration Job is a `pre-install`/`pre-upgrade` hook, which Helm runs
 before ordinary release resources exist. The ServiceAccount and the
 chart-rendered DB Secret it depends on are therefore hooks too (weight `-10`,
-ahead of the Job). Consequence: those two are not deleted by `helm uninstall`
+ahead of the Job). `serve` and `temporal worker` never migrate; they exit with a
+clear error if the schema is behind, so the hook Job is the single place the
+schema changes. Consequence: those two are not deleted by `helm uninstall`
 (use `postgres.existingSecret` to keep the DB Secret outside the release).
 
 ## Temporal worker & schedules

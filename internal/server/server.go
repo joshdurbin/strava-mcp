@@ -544,38 +544,38 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 	switch sortBy {
 	case "distance":
 		activities, err = s.queries.SearchActivitiesByDistance(ctx, db.SearchActivitiesByDistanceParams{
-			Type: sql.NullString{String: input.Type, Valid: hasType},
-			StartDate: startTime,
+			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			StartDate:   startTime,
 			StartDate_2: endTime,
-			Limit:   int32(limit),
+			Limit:       int32(limit),
 		})
 	case "duration":
 		activities, err = s.queries.SearchActivitiesByDuration(ctx, db.SearchActivitiesByDurationParams{
-			Type: sql.NullString{String: input.Type, Valid: hasType},
-			StartDate: startTime,
+			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			StartDate:   startTime,
 			StartDate_2: endTime,
-			Limit:   int32(limit),
+			Limit:       int32(limit),
 		})
 	case "pace", "speed":
 		activities, err = s.queries.SearchActivitiesBySpeed(ctx, db.SearchActivitiesBySpeedParams{
-			Type: sql.NullString{String: input.Type, Valid: hasType},
-			StartDate: startTime,
+			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			StartDate:   startTime,
 			StartDate_2: endTime,
-			Limit:   int32(limit),
+			Limit:       int32(limit),
 		})
 	case "elevation":
 		activities, err = s.queries.SearchActivitiesByElevation(ctx, db.SearchActivitiesByElevationParams{
-			Type: sql.NullString{String: input.Type, Valid: hasType},
-			StartDate: startTime,
+			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			StartDate:   startTime,
 			StartDate_2: endTime,
-			Limit:   int32(limit),
+			Limit:       int32(limit),
 		})
 	default: // date
 		activities, err = s.queries.SearchActivities(ctx, db.SearchActivitiesParams{
-			Type: sql.NullString{String: input.Type, Valid: hasType},
-			StartDate: startTime,
+			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			StartDate:   startTime,
 			StartDate_2: endTime,
-			Limit:   int32(limit),
+			Limit:       int32(limit),
 		})
 	}
 
@@ -1038,10 +1038,10 @@ func (s *Server) getWeekSummary(ctx context.Context, req *mcp.CallToolRequest, i
 	var err error
 
 	activities, err = s.queries.SearchActivities(ctx, db.SearchActivitiesParams{
-		Type: sql.NullString{String: input.Type, Valid: hasType},
-		StartDate: startTime,
+		Type:        sql.NullString{String: input.Type, Valid: hasType},
+		StartDate:   startTime,
 		StartDate_2: endTime,
-		Limit:   100,
+		Limit:       100,
 	})
 	if err != nil {
 		return nil, WeekSummaryOutput{}, fmt.Errorf("fetching week activities: %w", err)

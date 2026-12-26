@@ -64,11 +64,16 @@ func AuthBootstrap(cfg *RuntimeConfig) error {
 		databaseURL = cfg.DatabaseURL
 	}
 
-	sqlDB, err := db.Open(ctx, databaseURL, true)
+	sqlDB, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		return fmt.Errorf("opening database: %w", err)
 	}
 	defer sqlDB.Close()
+	// Bootstrap never migrates: a workstation binary must not alter a schema
+	// that deployed pods are using. Run `strava-mcp migrate up` first.
+	if err := db.EnsureSchemaCurrent(ctx, sqlDB); err != nil {
+		return err
+	}
 
 	storage := auth.NewStorage(db.New(sqlDB))
 

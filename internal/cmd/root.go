@@ -16,7 +16,6 @@ var (
 	metricsPort          int
 	syncInterval         time.Duration
 	tokenRefreshInterval time.Duration
-	skipMigrations       bool
 )
 
 var rootCmd = &cobra.Command{
@@ -42,7 +41,6 @@ func init() {
 	rootCmd.PersistentFlags().IntVar(&metricsPort, "metrics-port", 0, "Prometheus metrics port (0 serves /metrics on MCP port)")
 	rootCmd.PersistentFlags().DurationVar(&syncInterval, "sync-interval", 15*time.Minute, "activity delta-sync interval consumed by `temporal schedule apply`")
 	rootCmd.PersistentFlags().DurationVar(&tokenRefreshInterval, "token-refresh-interval", 30*time.Minute, "token-refresh interval consumed by `temporal schedule apply`")
-	rootCmd.PersistentFlags().BoolVar(&skipMigrations, "skip-migrations", false, "skip database migrations on startup")
 
 	rootCmd.AddCommand(&cobra.Command{
 		Use:   "serve",
@@ -54,7 +52,7 @@ func init() {
 
 	migrateCmd := &cobra.Command{
 		Use:   "migrate",
-		Short: "Run database migrations",
+		Short: "Run database migrations (the only role that changes the schema)",
 	}
 	migrateCmd.AddCommand(&cobra.Command{
 		Use:   "up",
@@ -82,7 +80,6 @@ func runtimeConfig() *RuntimeConfig {
 		MetricsPort:          metricsPort,
 		SyncInterval:         syncInterval,
 		TokenRefreshInterval: tokenRefreshInterval,
-		SkipMigrations:       skipMigrations,
 	}
 }
 

@@ -1,0 +1,44 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(make check:*)",
+      "Bash(make check-all:*)",
+      "Bash(make test:*)",
+      "Bash(make test-postgres:*)",
+      "Bash(make test-integration:*)",
+      "Bash(make build:*)",
+      "Bash(make generate:*)",
+      "Bash(make lint:*)",
+      "Bash(make vet:*)",
+      "Bash(make fmt-check:*)",
+      "Bash(make sqlc-check:*)",
+      "Bash(make helm-lint:*)",
+      "Bash(make helm-template:*)",
+      "Bash(make pgtest-up:*)",
+      "Bash(go build:*)",
+      "Bash(go vet:*)",
+      "Bash(go test:*)",
+      "Bash(gofmt:*)",
+      "Bash(sqlc diff:*)",
+      "Bash(sqlc generate:*)",
+      "Bash(helm lint:*)",
+      "Bash(helm template:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.go) gofmt -w \"$f\" ;; esac; exit 0"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -10,9 +10,9 @@ before the commit that replaced this file.
 
 | Role | Command | Writes DB? | Notes |
 |---|---|---|---|
-| migrate | `strava-mcp migrate up` | schema only | Helm pre-install/pre-upgrade hook Job; goose, idempotent. Finishes before serve/worker roll. |
-| serve | `strava-mcp serve` | no | MCP over HTTP/SSE (or stdio), stateless, read-only queries. |
-| worker | `strava-mcp temporal worker` | yes | Temporal worker: sync, zones, athlete snapshot, token rotation. `/metrics` + `/healthz`. |
+| migrate | `strava-mcp migrate up` | schema only | Helm pre-install/pre-upgrade hook Job; goose under an advisory lock, idempotent. The only role that changes the schema; finishes before serve/worker roll. |
+| serve | `strava-mcp serve` | no | MCP over HTTP/SSE (or stdio), stateless, read-only queries. Exits if migrations are pending. |
+| worker | `strava-mcp temporal worker` | yes | Temporal worker: sync, zones, athlete snapshot, token rotation. `/metrics` + `/healthz`. Exits if migrations are pending. |
 | ops | `strava-mcp temporal schedule apply\|list\|terminate` | no | Idempotent schedule management; the chart never creates schedules. |
 | ops | `strava-mcp auth bootstrap` | no | Workstation-only browser OAuth; patches the auth Secret. |
 
