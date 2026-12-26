@@ -334,6 +334,60 @@ type Athlete struct {
 	FTP                   int     `json:"ftp,omitempty"`
 	MeasurementPreference string  `json:"measurement_preference,omitempty"`
 	CreatedAt             string  `json:"created_at,omitempty"`
+	// Bikes and Shoes come with /athlete at no extra request cost.
+	Bikes []Gear `json:"bikes,omitempty"`
+	Shoes []Gear `json:"shoes,omitempty"`
+}
+
+// Gear is a bike or pair of shoes as summarised on the athlete profile.
+type Gear struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Primary  bool    `json:"primary"`
+	Retired  bool    `json:"retired,omitempty"`
+	Distance float64 `json:"distance"` // meters, lifetime
+}
+
+// ZoneRange is one training zone; Max is -1 for the open-ended top zone.
+type ZoneRange struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+}
+
+// ZoneSet is a list of zones; CustomZones is true when the athlete set them
+// by hand rather than using Strava's computed defaults.
+type ZoneSet struct {
+	CustomZones bool        `json:"custom_zones"`
+	Zones       []ZoneRange `json:"zones"`
+}
+
+// AthleteZones is the /athlete/zones response (needs profile:read_all).
+type AthleteZones struct {
+	HeartRate *ZoneSet `json:"heart_rate,omitempty"`
+	Power     *ZoneSet `json:"power,omitempty"`
+}
+
+// FetchAthleteZones returns the athlete's heart rate and power zone settings.
+func (c *Client) FetchAthleteZones(ctx context.Context) (AthleteZones, RateLimitInfo, error) {
+	resp, rateLimit, err := c.do(ctx, c.baseURL+"/athlete/zones")
+	if err != nil {
+		return AthleteZones{}, RateLimitInfo{}, err
+	}
+	defer resp.Body.Close()
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusTooManyRequests:
+		return AthleteZones{}, rateLimit, ErrRateLimited
+	default:
+		return AthleteZones{}, rateLimit, &StatusError{StatusCode: resp.StatusCode}
+	}
+
+	var zones AthleteZones
+	if err := json.NewDecoder(resp.Body).Decode(&zones); err != nil {
+		return AthleteZones{}, rateLimit, fmt.Errorf("decoding response: %w", err)
+	}
+	return zones, rateLimit, nil
 }
 
 // ActivityTotals is one of Strava's pre-computed totals blocks.

@@ -12,8 +12,9 @@ Official docs: https://developers.strava.com/docs/ (reference) and /docs/rate-li
 |---|---|---|
 | `GET /athlete/activities?page&per_page=200&after=<epoch>` | delta/full activity sync | 1 request per page |
 | `GET /activities/{id}/zones` | zone sync | **1 request per activity** (Summit only) |
-| `GET /athlete` | `VerifyAthlete`, profile | 1 |
+| `GET /athlete` | `VerifyAthlete`, profile, gear (`bikes`/`shoes`) | 1 |
 | `GET /athletes/{id}/stats` | totals snapshot | 1 |
+| `GET /athlete/zones` | athlete zone settings (`profile:read_all`; 401/403 stores "not available") | 1 |
 | `POST /oauth/token` | token refresh | not verified whether it counts toward the read budget; treat as 1 |
 
 ## Limits (`internal/strava/client.go`)

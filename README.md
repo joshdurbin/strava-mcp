@@ -7,7 +7,7 @@ MCP server for querying Strava activities via LLMs. Designed with AI-first princ
 - Activities synced to Postgres (CloudNativePG) by Temporal workflows
 - Single athlete: syncs one configured Strava athlete (`--athlete-id`) and rejects any other credentials
 - Background delta sync, zone sync, athlete profile sync, and token rotation as Temporal schedules
-- 12 intent-based MCP tools with AI-friendly insights
+- 15 intent-based MCP tools with AI-friendly insights
 - HTTP/SSE transport (LM Studio) or stdio (Claude Desktop)
 - Zone data sync (requires Strava Summit subscription)
 - Prometheus metrics and Kubernetes health probes
@@ -277,7 +277,7 @@ Ask your LLM these questions - the MCP tools will be used automatically:
 
 | Tool | Description |
 |------|-------------|
-| `find_activities` | Unified activity search with special queries (latest/oldest/fastest/longest), filters (type/date), and sorting |
+| `find_activities` | Unified activity search with special queries (latest/oldest/fastest/longest), filters (type/sport type/date), sorting, and `offset` paging |
 
 ### Aggregation & Summaries
 
@@ -295,6 +295,9 @@ Ask your LLM these questions - the MCP tools will be used automatically:
 | `analyze_progress` | Trend detection - answers "Am I getting faster?" |
 | `check_training_load` | Weekly volume analysis - answers "Am I overtraining?" |
 | `get_athlete_profile` | Athlete profile plus Strava's recent / year-to-date / all-time totals (synced every 6h) |
+| `get_athlete_zones` | Configured heart rate and power zone boundaries (needs the `profile:read_all` scope) |
+| `get_gear` | Bikes and shoes with lifetime distance (from the profile snapshot) |
+| `health` | Data freshness: activity count, newest activity, last writes, zone backfill progress |
 | `get_personal_records` | Personal bests across categories (fastest, longest, most calories) |
 
 ### Metrics

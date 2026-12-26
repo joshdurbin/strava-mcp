@@ -776,13 +776,14 @@ func (q *Queries) GetAllActivityIDs(ctx context.Context) ([]int64, error) {
 }
 
 const getAthleteSnapshot = `-- name: GetAthleteSnapshot :one
-SELECT athlete_id, profile, stats, synced_at FROM athlete_snapshot WHERE singleton
+SELECT athlete_id, profile, stats, zones, synced_at FROM athlete_snapshot WHERE singleton
 `
 
 type GetAthleteSnapshotRow struct {
 	AthleteID int64           `json:"athlete_id"`
 	Profile   json.RawMessage `json:"profile"`
 	Stats     json.RawMessage `json:"stats"`
+	Zones     json.RawMessage `json:"zones"`
 	SyncedAt  time.Time       `json:"synced_at"`
 }
 
@@ -793,6 +794,7 @@ func (q *Queries) GetAthleteSnapshot(ctx context.Context) (GetAthleteSnapshotRow
 		&i.AthleteID,
 		&i.Profile,
 		&i.Stats,
+		&i.Zones,
 		&i.SyncedAt,
 	)
 	return i, err
@@ -2665,6 +2667,26 @@ func (q *Queries) GetSpeedSummaryInRange(ctx context.Context, arg GetSpeedSummar
 	return i, err
 }
 
+const getSyncStatus = `-- name: GetSyncStatus :one
+SELECT COUNT(*)::bigint AS activity_count,
+       COALESCE(MAX(start_date), 'epoch'::timestamptz)::timestamptz AS latest_activity_start,
+       COALESCE(MAX(updated_at), 'epoch'::timestamptz)::timestamptz AS last_write
+FROM activities
+`
+
+type GetSyncStatusRow struct {
+	ActivityCount       int64     `json:"activity_count"`
+	LatestActivityStart time.Time `json:"latest_activity_start"`
+	LastWrite           time.Time `json:"last_write"`
+}
+
+func (q *Queries) GetSyncStatus(ctx context.Context) (GetSyncStatusRow, error) {
+	row := q.db.QueryRowContext(ctx, getSyncStatus)
+	var i GetSyncStatusRow
+	err := row.Scan(&i.ActivityCount, &i.LatestActivityStart, &i.LastWrite)
+	return i, err
+}
+
 const getTrainingSummary = `-- name: GetTrainingSummary :one
 
 SELECT
@@ -2986,17 +3008,20 @@ const searchActivities = `-- name: SearchActivities :many
 
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
-ORDER BY start_date DESC
-LIMIT $4
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
+ORDER BY start_date DESC, id DESC
+LIMIT $5 OFFSET $6
 `
 
 type SearchActivitiesParams struct {
 	Type        sql.NullString `json:"type"`
+	SportType   sql.NullString `json:"sport_type"`
 	StartDate   sql.NullTime   `json:"start_date"`
 	StartDate_2 sql.NullTime   `json:"start_date_2"`
 	Limit       int32          `json:"limit"`
+	Offset      int32          `json:"offset"`
 }
 
 // Flexible activity search with sorting.
@@ -3010,9 +3035,11 @@ type SearchActivitiesParams struct {
 func (q *Queries) SearchActivities(ctx context.Context, arg SearchActivitiesParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivities,
 		arg.Type,
+		arg.SportType,
 		arg.StartDate,
 		arg.StartDate_2,
 		arg.Limit,
+		arg.Offset,
 	)
 	if err != nil {
 		return nil, err
@@ -3058,26 +3085,31 @@ func (q *Queries) SearchActivities(ctx context.Context, arg SearchActivitiesPara
 const searchActivitiesByDistance = `-- name: SearchActivitiesByDistance :many
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
   AND distance IS NOT NULL
-ORDER BY distance DESC
-LIMIT $4
+ORDER BY distance DESC, id DESC
+LIMIT $5 OFFSET $6
 `
 
 type SearchActivitiesByDistanceParams struct {
 	Type        sql.NullString `json:"type"`
+	SportType   sql.NullString `json:"sport_type"`
 	StartDate   sql.NullTime   `json:"start_date"`
 	StartDate_2 sql.NullTime   `json:"start_date_2"`
 	Limit       int32          `json:"limit"`
+	Offset      int32          `json:"offset"`
 }
 
 func (q *Queries) SearchActivitiesByDistance(ctx context.Context, arg SearchActivitiesByDistanceParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivitiesByDistance,
 		arg.Type,
+		arg.SportType,
 		arg.StartDate,
 		arg.StartDate_2,
 		arg.Limit,
+		arg.Offset,
 	)
 	if err != nil {
 		return nil, err
@@ -3123,26 +3155,31 @@ func (q *Queries) SearchActivitiesByDistance(ctx context.Context, arg SearchActi
 const searchActivitiesByDuration = `-- name: SearchActivitiesByDuration :many
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
   AND moving_time IS NOT NULL
-ORDER BY moving_time DESC
-LIMIT $4
+ORDER BY moving_time DESC, id DESC
+LIMIT $5 OFFSET $6
 `
 
 type SearchActivitiesByDurationParams struct {
 	Type        sql.NullString `json:"type"`
+	SportType   sql.NullString `json:"sport_type"`
 	StartDate   sql.NullTime   `json:"start_date"`
 	StartDate_2 sql.NullTime   `json:"start_date_2"`
 	Limit       int32          `json:"limit"`
+	Offset      int32          `json:"offset"`
 }
 
 func (q *Queries) SearchActivitiesByDuration(ctx context.Context, arg SearchActivitiesByDurationParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivitiesByDuration,
 		arg.Type,
+		arg.SportType,
 		arg.StartDate,
 		arg.StartDate_2,
 		arg.Limit,
+		arg.Offset,
 	)
 	if err != nil {
 		return nil, err
@@ -3188,26 +3225,31 @@ func (q *Queries) SearchActivitiesByDuration(ctx context.Context, arg SearchActi
 const searchActivitiesByElevation = `-- name: SearchActivitiesByElevation :many
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
   AND total_elevation_gain IS NOT NULL
-ORDER BY total_elevation_gain DESC
-LIMIT $4
+ORDER BY total_elevation_gain DESC, id DESC
+LIMIT $5 OFFSET $6
 `
 
 type SearchActivitiesByElevationParams struct {
 	Type        sql.NullString `json:"type"`
+	SportType   sql.NullString `json:"sport_type"`
 	StartDate   sql.NullTime   `json:"start_date"`
 	StartDate_2 sql.NullTime   `json:"start_date_2"`
 	Limit       int32          `json:"limit"`
+	Offset      int32          `json:"offset"`
 }
 
 func (q *Queries) SearchActivitiesByElevation(ctx context.Context, arg SearchActivitiesByElevationParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivitiesByElevation,
 		arg.Type,
+		arg.SportType,
 		arg.StartDate,
 		arg.StartDate_2,
 		arg.Limit,
+		arg.Offset,
 	)
 	if err != nil {
 		return nil, err
@@ -3253,26 +3295,31 @@ func (q *Queries) SearchActivitiesByElevation(ctx context.Context, arg SearchAct
 const searchActivitiesBySpeed = `-- name: SearchActivitiesBySpeed :many
 SELECT id, name, distance, moving_time, elapsed_time, total_elevation_gain, type, sport_type, start_date, start_date_local, timezone, average_speed, max_speed, average_cadence, average_heartrate, max_heartrate, calories, created_at, updated_at FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
   AND average_speed IS NOT NULL
-ORDER BY average_speed DESC
-LIMIT $4
+ORDER BY average_speed DESC, id DESC
+LIMIT $5 OFFSET $6
 `
 
 type SearchActivitiesBySpeedParams struct {
 	Type        sql.NullString `json:"type"`
+	SportType   sql.NullString `json:"sport_type"`
 	StartDate   sql.NullTime   `json:"start_date"`
 	StartDate_2 sql.NullTime   `json:"start_date_2"`
 	Limit       int32          `json:"limit"`
+	Offset      int32          `json:"offset"`
 }
 
 func (q *Queries) SearchActivitiesBySpeed(ctx context.Context, arg SearchActivitiesBySpeedParams) ([]Activity, error) {
 	rows, err := q.db.QueryContext(ctx, searchActivitiesBySpeed,
 		arg.Type,
+		arg.SportType,
 		arg.StartDate,
 		arg.StartDate_2,
 		arg.Limit,
+		arg.Offset,
 	)
 	if err != nil {
 		return nil, err
@@ -3316,12 +3363,13 @@ func (q *Queries) SearchActivitiesBySpeed(ctx context.Context, arg SearchActivit
 }
 
 const upsertAthleteSnapshot = `-- name: UpsertAthleteSnapshot :exec
-INSERT INTO athlete_snapshot (singleton, athlete_id, profile, stats, synced_at)
-VALUES (true, $1, $2, $3, now())
+INSERT INTO athlete_snapshot (singleton, athlete_id, profile, stats, zones, synced_at)
+VALUES (true, $1, $2, $3, $4, now())
 ON CONFLICT (singleton) DO UPDATE
 SET athlete_id = EXCLUDED.athlete_id,
     profile = EXCLUDED.profile,
     stats = EXCLUDED.stats,
+    zones = EXCLUDED.zones,
     synced_at = EXCLUDED.synced_at
 `
 
@@ -3329,9 +3377,15 @@ type UpsertAthleteSnapshotParams struct {
 	AthleteID int64           `json:"athlete_id"`
 	Profile   json.RawMessage `json:"profile"`
 	Stats     json.RawMessage `json:"stats"`
+	Zones     json.RawMessage `json:"zones"`
 }
 
 func (q *Queries) UpsertAthleteSnapshot(ctx context.Context, arg UpsertAthleteSnapshotParams) error {
-	_, err := q.db.ExecContext(ctx, upsertAthleteSnapshot, arg.AthleteID, arg.Profile, arg.Stats)
+	_, err := q.db.ExecContext(ctx, upsertAthleteSnapshot,
+		arg.AthleteID,
+		arg.Profile,
+		arg.Stats,
+		arg.Zones,
+	)
 	return err
 }

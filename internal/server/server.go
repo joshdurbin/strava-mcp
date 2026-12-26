@@ -106,6 +106,8 @@ func New(queries Querier) *Server {
 	s.registerProgressTools()
 	s.registerRecordsTools()
 	s.registerAthleteTools()
+	s.registerAthleteDetailTools()
+	s.registerStatusTools()
 
 	logging.Debug("Registering MCP resources")
 	s.registerResources()
@@ -113,7 +115,7 @@ func New(queries Querier) *Server {
 	logging.Debug("Registering MCP prompts")
 	s.registerPrompts()
 
-	logging.Info("MCP server initialized", "tools_registered", 12, "resources_registered", 4, "prompts_registered", 4)
+	logging.Info("MCP server initialized", "tools_registered", 15, "resources_registered", 4, "prompts_registered", 4)
 	return s
 }
 
@@ -140,10 +142,12 @@ Parameters:
 - query (string): Special queries: "latest", "oldest", "fastest", "best", "longest". Overrides other filters.
 - id (integer): Get a specific activity by its Strava ID.
 - type (string): Filter by activity type (Run, Ride, Swim, Walk, Hike, etc.).
+- sport_type (string): Filter by Strava's more specific sport type (TrailRun, MountainBikeRide, GravelRide, etc.).
 - start_date (string): Start date in YYYY-MM-DD format.
 - end_date (string): End date in YYYY-MM-DD format.
 - sort_by (string): Sort results by "date", "distance", "duration", "pace", or "elevation". Default: "date".
 - limit (integer): Number of activities to return. Default: 20, Max: 100.
+- offset (integer): Activities to skip, for paging. When a result has next_offset, pass it as offset to get the next page.
 
 Returns: List of activities with id, name, type, date, distance, duration, pace, elevation, heartrate, and calories.
 
@@ -292,8 +296,10 @@ type FindActivitiesInput struct {
 	EndDate   string `json:"end_date,omitempty" jsonschema:"Include activities on or before this date. Format: YYYY-MM-DD (e.g., 2024-12-31)."`
 
 	// Sorting and pagination
-	SortBy string `json:"sort_by,omitempty" jsonschema:"Sort results by this field. Valid values: date (newest first), distance (longest first), duration (longest first), pace (fastest first), elevation (most climbing first). Default: date."`
-	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum number of activities to return. Default: 20, Maximum: 100."`
+	SportType string `json:"sport_type,omitempty" jsonschema:"Filter by Strava sport type, which is more specific than type (e.g. TrailRun, MountainBikeRide, GravelRide, EBikeRide). Optional."`
+	SortBy    string `json:"sort_by,omitempty" jsonschema:"Sort results by this field. Valid values: date (newest first), distance (longest first), duration (longest first), pace (fastest first), elevation (most climbing first). Default: date."`
+	Limit     int    `json:"limit,omitempty" jsonschema:"Maximum number of activities to return. Default: 20, Maximum: 100."`
+	Offset    int    `json:"offset,omitempty" jsonschema:"Number of matching activities to skip, for paging. Use next_offset from the previous result. Default: 0."`
 }
 
 // FindActivitiesOutput - output for activity search
@@ -301,6 +307,7 @@ type FindActivitiesOutput struct {
 	Query            string            `json:"query,omitempty"`
 	Activities       []ActivitySummary `json:"activities"`
 	TotalMatching    int               `json:"total_matching,omitempty"`
+	NextOffset       *int              `json:"next_offset,omitempty"`
 	Insights         []Insight         `json:"insights,omitempty"`
 	SuggestedActions []SuggestedAction `json:"suggested_actions,omitempty"`
 }
@@ -427,6 +434,10 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 	}
 
 	limit := applyLimit(input.Limit)
+	offset := input.Offset
+	if offset < 0 {
+		offset = 0
+	}
 	output := FindActivitiesOutput{
 		Activities: []ActivitySummary{},
 	}
@@ -546,37 +557,47 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 	case "distance":
 		activities, err = s.queries.SearchActivitiesByDistance(ctx, db.SearchActivitiesByDistanceParams{
 			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			SportType:   sql.NullString{String: input.SportType, Valid: input.SportType != ""},
 			StartDate:   startTime,
 			StartDate_2: endTime,
 			Limit:       int32(limit),
+			Offset:      int32(offset),
 		})
 	case "duration":
 		activities, err = s.queries.SearchActivitiesByDuration(ctx, db.SearchActivitiesByDurationParams{
 			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			SportType:   sql.NullString{String: input.SportType, Valid: input.SportType != ""},
 			StartDate:   startTime,
 			StartDate_2: endTime,
 			Limit:       int32(limit),
+			Offset:      int32(offset),
 		})
 	case "pace", "speed":
 		activities, err = s.queries.SearchActivitiesBySpeed(ctx, db.SearchActivitiesBySpeedParams{
 			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			SportType:   sql.NullString{String: input.SportType, Valid: input.SportType != ""},
 			StartDate:   startTime,
 			StartDate_2: endTime,
 			Limit:       int32(limit),
+			Offset:      int32(offset),
 		})
 	case "elevation":
 		activities, err = s.queries.SearchActivitiesByElevation(ctx, db.SearchActivitiesByElevationParams{
 			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			SportType:   sql.NullString{String: input.SportType, Valid: input.SportType != ""},
 			StartDate:   startTime,
 			StartDate_2: endTime,
 			Limit:       int32(limit),
+			Offset:      int32(offset),
 		})
 	default: // date
 		activities, err = s.queries.SearchActivities(ctx, db.SearchActivitiesParams{
 			Type:        sql.NullString{String: input.Type, Valid: hasType},
+			SportType:   sql.NullString{String: input.SportType, Valid: input.SportType != ""},
 			StartDate:   startTime,
 			StartDate_2: endTime,
 			Limit:       int32(limit),
+			Offset:      int32(offset),
 		})
 	}
 
@@ -586,6 +607,11 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 
 	output.Activities = convertActivities(activities)
 	output.TotalMatching = len(activities)
+	if len(activities) == limit {
+		// A full page: there may be more. Page with offset=next_offset.
+		next := offset + limit
+		output.NextOffset = &next
+	}
 	output.SuggestedActions = SuggestNextActions("activities")
 
 	logging.Info("MCP tool completed", "tool", "find_activities", "returned", len(output.Activities))

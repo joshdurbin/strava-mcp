@@ -694,55 +694,67 @@ ORDER BY week DESC;
 -- name: SearchActivities :many
 SELECT * FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
-ORDER BY start_date DESC
-LIMIT $4;
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
+ORDER BY start_date DESC, id DESC
+LIMIT $5 OFFSET $6;
 
 -- name: SearchActivitiesByDistance :many
 SELECT * FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
   AND distance IS NOT NULL
-ORDER BY distance DESC
-LIMIT $4;
+ORDER BY distance DESC, id DESC
+LIMIT $5 OFFSET $6;
 
 -- name: SearchActivitiesByDuration :many
 SELECT * FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
   AND moving_time IS NOT NULL
-ORDER BY moving_time DESC
-LIMIT $4;
+ORDER BY moving_time DESC, id DESC
+LIMIT $5 OFFSET $6;
 
 -- name: SearchActivitiesBySpeed :many
 SELECT * FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
   AND average_speed IS NOT NULL
-ORDER BY average_speed DESC
-LIMIT $4;
+ORDER BY average_speed DESC, id DESC
+LIMIT $5 OFFSET $6;
 
 -- name: SearchActivitiesByElevation :many
 SELECT * FROM activities
 WHERE (type = $1 OR $1 IS NULL)
-  AND (start_date >= $2 OR $2 IS NULL)
-  AND (start_date <= $3 OR $3 IS NULL)
+  AND (sport_type = $2 OR $2 IS NULL)
+  AND (start_date >= $3 OR $3 IS NULL)
+  AND (start_date <= $4 OR $4 IS NULL)
   AND total_elevation_gain IS NOT NULL
-ORDER BY total_elevation_gain DESC
-LIMIT $4;
+ORDER BY total_elevation_gain DESC, id DESC
+LIMIT $5 OFFSET $6;
 
 -- name: UpsertAthleteSnapshot :exec
-INSERT INTO athlete_snapshot (singleton, athlete_id, profile, stats, synced_at)
-VALUES (true, $1, $2, $3, now())
+INSERT INTO athlete_snapshot (singleton, athlete_id, profile, stats, zones, synced_at)
+VALUES (true, $1, $2, $3, $4, now())
 ON CONFLICT (singleton) DO UPDATE
 SET athlete_id = EXCLUDED.athlete_id,
     profile = EXCLUDED.profile,
     stats = EXCLUDED.stats,
+    zones = EXCLUDED.zones,
     synced_at = EXCLUDED.synced_at;
 
 -- name: GetAthleteSnapshot :one
-SELECT athlete_id, profile, stats, synced_at FROM athlete_snapshot WHERE singleton;
+SELECT athlete_id, profile, stats, zones, synced_at FROM athlete_snapshot WHERE singleton;
+
+-- name: GetSyncStatus :one
+SELECT COUNT(*)::bigint AS activity_count,
+       COALESCE(MAX(start_date), 'epoch'::timestamptz)::timestamptz AS latest_activity_start,
+       COALESCE(MAX(updated_at), 'epoch'::timestamptz)::timestamptz AS last_write
+FROM activities;

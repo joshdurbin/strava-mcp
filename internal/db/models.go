@@ -46,6 +46,7 @@ type AthleteSnapshot struct {
 	Profile   json.RawMessage `json:"profile"`
 	Stats     json.RawMessage `json:"stats"`
 	SyncedAt  time.Time       `json:"synced_at"`
+	Zones     json.RawMessage `json:"zones"`
 }
 
 type ZoneBucket struct {

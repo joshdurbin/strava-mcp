@@ -191,7 +191,7 @@ type AthleteSnapshotResult struct {
 }
 
 // SyncAthleteSnapshot stores the athlete's profile and Strava-computed totals
-// for the MCP server's get_athlete_profile tool. It costs two API requests
+// for the MCP server's athlete tools. It costs three API requests
 // and doubles as athlete verification: the profile ID must match the
 // configured athlete before anything is written.
 func (a *Activities) SyncAthleteSnapshot(ctx context.Context) (AthleteSnapshotResult, error) {
@@ -230,6 +230,25 @@ func (a *Activities) SyncAthleteSnapshot(ctx context.Context) (AthleteSnapshotRe
 		return AthleteSnapshotResult{}, classifyAPIError(fmt.Errorf("fetching athlete stats: %w", err))
 	}
 
+	// Zone settings are optional: they need profile:read_all, so a 401/403
+	// stores "not available" ({}) instead of failing the whole snapshot.
+	zonesJSON := json.RawMessage("{}")
+	zones, rateLimit, err := client.FetchAthleteZones(ctx)
+	a.recordRateLimit(rateLimit)
+	var statusErr *strava.StatusError
+	switch {
+	case errors.Is(err, strava.ErrRateLimited):
+		return AthleteSnapshotResult{Deferral: a.rateLimitDeferral(rateLimit)}, nil
+	case errors.As(err, &statusErr) && (statusErr.StatusCode == 401 || statusErr.StatusCode == 403):
+		logging.Logger.Warn().Int("status", statusErr.StatusCode).Msg("athlete zones not available; token may lack profile:read_all")
+	case err != nil:
+		return AthleteSnapshotResult{}, classifyAPIError(fmt.Errorf("fetching athlete zones: %w", err))
+	default:
+		if zonesJSON, err = json.Marshal(zones); err != nil {
+			return AthleteSnapshotResult{}, fmt.Errorf("encoding athlete zones: %w", err)
+		}
+	}
+
 	profileJSON, err := json.Marshal(athlete)
 	if err != nil {
 		return AthleteSnapshotResult{}, fmt.Errorf("encoding athlete profile: %w", err)
@@ -242,6 +261,7 @@ func (a *Activities) SyncAthleteSnapshot(ctx context.Context) (AthleteSnapshotRe
 		AthleteID: athlete.ID,
 		Profile:   profileJSON,
 		Stats:     statsJSON,
+		Zones:     zonesJSON,
 	}); err != nil {
 		return AthleteSnapshotResult{}, fmt.Errorf("saving athlete snapshot: %w", err)
 	}
