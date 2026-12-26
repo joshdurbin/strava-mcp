@@ -1,5 +1,5 @@
 // Package kube is a minimal in-cluster Kubernetes API client for the token
-// rotation path (PLAN.md §4.3). It deliberately avoids client-go: the
+// rotation path (ADR 0013). It deliberately avoids client-go: the
 // rotator only needs two endpoints against one pre-created Secret —
 // GET (read the generation annotation + current token data) and
 // JSON-Patch PATCH (test-and-set the rotated tokens) — so a ~200-line

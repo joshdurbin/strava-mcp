@@ -164,7 +164,7 @@ strava-mcp migrate up    # schema migration (Helm hook Job; runs before serve/wo
 ```
 
 Create the required secrets. The auth Secret is **pre-created and deliberately
-excluded from GitOps/Helm** (PLAN.md §3.2/§3.3): the chart only references it
+excluded from GitOps/Helm** (ADR 0004/0013): the chart only references it
 and the worker rotates tokens against it. The database Secret is either
 pre-created here or rendered by the chart from `postgres.databaseUrl`:
 

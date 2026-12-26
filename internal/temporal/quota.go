@@ -1,5 +1,5 @@
 // Package temporal implements the Temporal-based background workers that
-// replace the in-process ticker workers (PLAN.md §4): delta activity sync,
+// replace the in-process ticker workers (ADR 0002): delta activity sync,
 // batched zone sync, and token rotation, driven by Temporal Schedules rather
 // than Kubernetes CronJobs.
 package temporal
@@ -21,7 +21,7 @@ const (
 	BudgetDaily      Budget = "daily"
 )
 
-// RateLimitDeferral is a typed deferred result (PLAN.md §4.2): instead of
+// RateLimitDeferral is a typed deferred result (ADR 0003): instead of
 // blocking in place or failing, quota-aware activities return this to the
 // workflow, which sleeps exactly Wait and resumes (or stops the day's work
 // on the daily budget).

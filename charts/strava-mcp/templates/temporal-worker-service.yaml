@@ -1,5 +1,5 @@
 {{- /*
-Worker metrics Service (PLAN.md §5.3). Carries the selectorLabels the
+Worker metrics Service (ADR 0007). Carries the selectorLabels the
 ServiceMonitor selects on, so one ServiceMonitor covers both the server and
 worker endpoints via their "metrics" ports.
 */ -}}

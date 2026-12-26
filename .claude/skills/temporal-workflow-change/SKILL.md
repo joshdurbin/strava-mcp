@@ -18,4 +18,4 @@ Read `docs/adr/0002`, `0003` first. Code lives in `internal/temporal/`.
 
 ## Required with the change
 - Workflow tests in `workflows_test.go` using `testsuite` with mocked activities: the happy path, a deferral, a permanent error (assert it is attempted once), a transient error (retried).
-- `make lint test`; if you changed schedules, `strava-mcp temporal schedule apply` is idempotent — document any new schedule in PLAN.md §3 and the README.
+- `make lint test`; if you changed schedules, `strava-mcp temporal schedule apply` is idempotent — update the schedule list in ADR 0002 and the README.

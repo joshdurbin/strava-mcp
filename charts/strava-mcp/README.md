@@ -1,7 +1,7 @@
 # strava-mcp Helm chart
 
 Deploys the Strava MCP server and (optionally) the Temporal worker that runs
-background sync. Designed around the secrets policy in PLAN.md §3.2/§3.3:
+background sync. Designed around the secrets policy in ADR 0004/0013:
 
 - **The chart never renders Strava credentials or tokens.** They live in a
   pre-created Secret that is deliberately excluded from GitOps/Helm; the chart
@@ -91,7 +91,7 @@ schema changes. Consequence: those two are not deleted by `helm uninstall`
 
 ## Temporal worker & schedules
 
-Background sync runs under Temporal (PLAN.md §4), not in the chart:
+Background sync runs under Temporal (ADR 0002), not in the chart:
 
 1. Set `athlete.id` (the one Strava athlete to sync; the chart refuses to
    render the worker without it) and `temporalWorker.enabled=true` (and check `temporalWorker.address` —
@@ -113,7 +113,7 @@ Background sync runs under Temporal (PLAN.md §4), not in the chart:
    ```
 
 3. Background sync runs exclusively under Temporal: the legacy ticker sync
-   (Deployment + CronJob) was deleted at the cutover (PLAN.md §6.4).
+   (Deployment + CronJob) was deleted at the cutover (ADR 0002).
 
 ## Values reference
 

@@ -1,5 +1,5 @@
 {{- /*
-Temporal worker (PLAN.md §4/§5.2): runs the workflows and activities that
+Temporal worker (ADR 0002): runs the workflows and activities that
 replace the legacy ticker workers (delta sync, zone sync, token rotation).
 Disabled by default; enable at the cutover (§6.4) and run
 `strava-mcp temporal schedule apply` once — schedules are not chart-managed.
@@ -56,7 +56,7 @@ spec:
               containerPort: {{ .Values.temporalWorker.metricsPort }}
           # Non-interactive probes: the metrics/health server starts only
           # after the worker has authenticated and connected to Temporal
-          # (PLAN.md §5.2), so readiness never depends on a TTY or the
+          # (see the chart README), so readiness never depends on a TTY or the
           # Strava API being reachable at startup.
           livenessProbe:
             httpGet:

@@ -148,7 +148,7 @@ func TestFetchAllActivitiesContextCancellation(t *testing.T) {
 }
 
 // TestFetchActivitiesRateLimited verifies the client's contract after
-// retryablehttp removal (PLAN.md §4.1): a 429 is surfaced immediately as the
+// retryablehttp removal (ADR 0003): a 429 is surfaced immediately as the
 // typed ErrRateLimited with the parsed rate limit snapshot, and the client
 // never retries or blocks in place. Recovery is the caller's job (Temporal
 // deferrals / legacy WaitForRateLimit).

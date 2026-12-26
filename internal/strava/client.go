@@ -150,8 +150,7 @@ var ErrPremiumRequired = fmt.Errorf("strava summit subscription required")
 var ErrRateLimited = fmt.Errorf("rate limited")
 
 // StatusError reports an unexpected HTTP status returned by the API. The
-// Temporal activities classify 4xx StatusErrors as non-retryable (PLAN.md
-// §4.1: Temporal owns retries; 429 never surfaces as a StatusError because
+// Temporal activities classify 4xx StatusErrors as non-retryable (ADR 0003: Temporal owns retries; 429 never surfaces as a StatusError because
 // it maps to ErrRateLimited and the typed quota deferrals).
 type StatusError struct {
 	StatusCode int
@@ -163,7 +162,7 @@ func (e *StatusError) Error() string {
 
 // Client is a Strava API client. It performs exactly one HTTP request per
 // call and never retries or blocks on rate limits internally: Temporal
-// workflows own retry policies and quota deferrals (PLAN.md §4.2), while the
+// workflows own retry policies and quota deferrals (ADR 0003), while the
 // legacy in-process workers use WaitForRateLimit to block in place.
 type Client struct {
 	httpClient  *http.Client
@@ -194,7 +193,7 @@ func newClient(accessToken, baseURL string) *Client {
 // do performs a single authenticated GET request against the API and
 // returns the response (the caller closes the body) together with the rate
 // limit snapshot parsed from this response. Every response updates the
-// stored rate limit info (PLAN.md §4.2: parseRateLimitHeaders on every
+// stored rate limit info (ADR 0003: parseRateLimitHeaders on every
 // response), so callers can make proactive budget decisions before the next
 // request.
 func (c *Client) do(ctx context.Context, url string) (*http.Response, RateLimitInfo, error) {
@@ -315,7 +314,7 @@ type ProgressCallback func(result FetchResult)
 
 // FetchActivitiesPage fetches a single page of activities (1-based page
 // number; afterEpoch=0 applies no time filter). Exposed so Temporal
-// workflows can drive paging themselves and commit per page (PLAN.md §4.1).
+// workflows can drive paging themselves and commit per page (ADR 0003).
 func (c *Client) FetchActivitiesPage(ctx context.Context, page int, afterEpoch int64) ([]Activity, RateLimitInfo, error) {
 	return c.fetchActivitiesPage(ctx, page, afterEpoch)
 }

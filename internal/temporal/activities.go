@@ -43,7 +43,7 @@ const PremiumRequiredErrorType = "StravaPremiumRequired"
 // ClientErrorType is the Temporal error type for permanent Strava API
 // failures (4xx responses other than 429/402, which the quota machinery
 // handles). Activities wrap them as non-retryable so Temporal fails the run
-// fast instead of burning attempts on a permanent error (PLAN.md §4.1).
+// fast instead of burning attempts on a permanent error (ADR 0003).
 const ClientErrorType = "StravaClientError"
 
 // AthleteMismatchErrorType is the non-retryable error type raised when the
@@ -56,7 +56,7 @@ const AthleteMismatchErrorType = "StravaAthleteMismatch"
 const tokenRefreshWindow = 10 * time.Minute
 
 // tokenAdvisoryLockKey is the Postgres session advisory lock key used to
-// serialize token rotation across worker replicas (PLAN.md §4.3).
+// serialize token rotation across worker replicas (ADR 0013).
 const tokenAdvisoryLockKey int64 = 0x537472617661 // "Strava"
 
 // ActivityDeps bundles everything the activity implementations need.
@@ -77,7 +77,7 @@ type ActivityDeps struct {
 // cross the activity boundary (never activity bodies), keeping workflow
 // history small. Quota exhaustion is reported through Deferral (a typed
 // deferred result), not an error, so the workflow can sleep exactly until
-// the budget window resets and retry the same page (PLAN.md §4.2).
+// the budget window resets and retry the same page (ADR 0003).
 type SyncPageResult struct {
 	Fetched  int
 	Saved    int
@@ -244,7 +244,7 @@ func (a *Activities) SyncAthleteSnapshot(ctx context.Context) (AthleteSnapshotRe
 // activity list and upserts it, page being 1-based and afterEpoch filtering
 // activities starting after that Unix epoch (0 = no time filter). Fetch and
 // save share one activity so only counts travel through workflow history.
-// Replays are safe because the upsert is idempotent (PLAN.md §4.1).
+// Replays are safe because the upsert is idempotent (ADR 0003).
 //
 // Before hitting the API it consults the last rate limit snapshot so we do
 // not burn requests into an exhausted window; after fetching it returns a
@@ -312,7 +312,7 @@ func (a *Activities) CountActivitiesWithoutZones(ctx context.Context) (int64, er
 // SyncZoneBatch syncs zones for up to batchSize activities that do not have
 // zone data yet, mirroring the legacy ZoneSyncer batch semantics: premium
 // required and rate limit exhaustion are reported as result fields (typed
-// deferred results per PLAN.md §4.2), everything else is an error for
+// deferred results per ADR 0003), everything else is an error for
 // Temporal to retry.
 func (a *Activities) SyncZoneBatch(ctx context.Context, batchSize int) (ZoneBatchResult, error) {
 	a.mu.Lock()
@@ -382,7 +382,7 @@ func (a *Activities) rateLimitDeferral(info strava.RateLimitInfo) *RateLimitDefe
 }
 
 // classifyAPIError maps Strava API failures onto Temporal retry semantics
-// (PLAN.md §4.1: Temporal owns retries). 4xx responses other than 429/402 -
+// (ADR 0003: Temporal owns retries). 4xx responses other than 429/402 -
 // which never reach here because the quota machinery handles them - are
 // permanent for this credential set, so they become non-retryable
 // ApplicationErrors and fail the workflow run fast. 5xx and network errors

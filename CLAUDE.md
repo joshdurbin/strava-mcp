@@ -30,14 +30,14 @@ go test -v -run TestName ./internal/package/...
 - Read the relevant ADR before changing a decision area; if you reverse or materially change one, add a new ADR that supersedes it (never rewrite an old one).
 - Project skills in `.claude/skills/`: `temporal-workflow-change`, `sqlc-and-migrations`, `mcp-tool-change`, `helm-chart-change`, `go-conventions`, `strava-api`, `observability-change`.
 - `.claude/settings.json` (shared) allows the safe build/test commands and gofmt-s Go files after edits; personal overrides go in the ignored `settings.local.json`.
-- Operations and design summary: `PLAN.md`.
+- Deploy and operations runbooks: `README.md` (Kubernetes) and `charts/strava-mcp/README.md`.
 
 ## Architecture Overview
 
 This is an MCP (Model Context Protocol) server backed by Postgres (CloudNativePG).
 The server process is read-only: it queries synced data via MCP tools. All background
 work (activity sync, zone sync, token rotation) runs as Temporal workflows/activities
-on a dedicated worker deployment (PLAN.md §4-§5).
+on a dedicated worker deployment (ADR 0002).
 
 ### Core Components
 
@@ -56,9 +56,9 @@ on a dedicated worker deployment (PLAN.md §4-§5).
 **Temporal Layer** (`internal/temporal/`)
 - `worker.go` - Worker loop (activity + workflow registration, graceful shutdown)
 - `workflows.go` / `activities.go` - Delta sync, zone sync, and token refresh workflows
-- Token rotation: advisory-lock-guarded refresh → JSON Patch against the pre-created
-  auth Secret → DB write only after the Secret reports success (PLAN.md §4.3)
-- `schedule.go` - Idempotent Temporal schedule create/update (sync, zone sync, token refresh)
+- Token rotation: advisory-lock-guarded refresh with Strava → new set written back to the
+  pre-created auth Secret with a JSON Patch generation test-and-set (ADR 0013); no DB copy
+- `schedules.go` - Idempotent Temporal schedule create/update (sync, zone sync, athlete sync, token refresh)
 - Schedules are applied with `strava-mcp temporal schedule apply`, not by the chart
 
 **Database Layer** (`internal/db/`, `sql/`)
@@ -95,7 +95,7 @@ CI runs `workflowcheck` over `internal/temporal`; workflow tests live in `workfl
 4. Sync writes land in Postgres; MCP server reads them (stateless, no sync of its own)
 5. Token rotation: one rotator (Postgres advisory lock) refreshes with Strava and writes the new set back to the auth Secret with a generation test-and-set; credentials are never stored in Postgres
 
-### Secrets Policy (PLAN.md §3.2/§3.3)
+### Secrets Policy (ADR 0004/0013)
 
 - Database URL: chart-rendered Secret (`strava-mcp-db`) or pre-existing (`postgres.existingSecret`)
 - Strava credentials + tokens: pre-created `strava-mcp-auth` Secret, never rendered from values,

@@ -128,7 +128,7 @@
     },
     "temporalWorker": {
       "type": "object",
-      "description": "Temporal worker Deployment running background sync (PLAN.md \u00a74/\u00a75.2). Disabled by default; enable and apply the Temporal schedules to start sync.",
+      "description": "Temporal worker Deployment running background sync (ADR 0002). Disabled by default; enable and apply the Temporal schedules to start sync.",
       "additionalProperties": false,
       "properties": {
         "enabled": {

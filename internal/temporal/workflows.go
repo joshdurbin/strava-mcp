@@ -19,7 +19,7 @@ const (
 
 // deltaOverlapWindow is the deliberate 48h overlap on delta syncs: Strava
 // activities can be recorded/uploaded late or edited after the fact, and the
-// upsert keeps re-fetching the overlap window cheap and safe (PLAN.md §4.1).
+// upsert keeps re-fetching the overlap window cheap and safe (ADR 0003).
 const deltaOverlapWindow = 48 * time.Hour
 
 // zoneBatchSize mirrors the legacy ZoneSyncer batch size.

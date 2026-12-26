@@ -29,7 +29,7 @@ securityContext:
 
 postgres:
   # DATABASE_URL is static and non-rotating, so it may stay chart-managed
-  # (PLAN.md §3.3 explicit decision). To keep it out of GitOps entirely,
+  # (ADR 0004/0013 explicit decision). To keep it out of GitOps entirely,
   # set existingSecret to a pre-created Secret containing databaseUrlKey.
   existingSecret: ""
   databaseUrlKey: DATABASE_URL
@@ -55,7 +55,7 @@ server:
   resources: {}
 
 temporalWorker:
-  # Temporal worker Deployment (PLAN.md §4/§5.2): hosts the delta-sync,
+  # Temporal worker Deployment (ADR 0002): hosts the delta-sync,
   # zone-sync, and token-rotation workflows/activities. Disabled by default;
   # enable it and run `strava-mcp temporal schedule apply` once to start
   # background sync.

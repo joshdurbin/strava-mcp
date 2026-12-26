@@ -24,7 +24,7 @@ import (
 // RuntimeConfig is the resolved CLI/environment configuration shared by all
 // subcommands. Background sync cadence (SyncInterval/TokenRefreshInterval)
 // is only consumed by `temporal schedule apply`; the worker itself is driven
-// entirely by Temporal schedules (PLAN.md §4).
+// entirely by Temporal schedules (ADR 0002).
 type RuntimeConfig struct {
 	DatabaseURL          string
 	MCPPort              int
@@ -35,7 +35,7 @@ type RuntimeConfig struct {
 
 // Serve runs the MCP server (HTTP/SSE or stdio) against the configured
 // Postgres database. It never syncs: background work runs under Temporal
-// (PLAN.md §4), so the serve path is read-only and stateless.
+// (ADR 0002), so the serve path is read-only and stateless.
 func Serve(cfg *RuntimeConfig) error {
 	ctx, cancel := signalContext()
 	defer cancel()
@@ -79,7 +79,7 @@ func MigrateUp(cfg *RuntimeConfig) error {
 // openDatabase resolves the Postgres connection string (projected secret
 // file / STRAVA_MCP_DATABASE_URL first, then the --database-url flag) and
 // opens the pool, optionally running goose migrations. Postgres is the only
-// supported engine (PLAN.md §2); a missing URL fails fast with an actionable
+// supported engine (ADR 0001); a missing URL fails fast with an actionable
 // message instead of silently opening a local database (§3.1).
 func openDatabase(ctx context.Context, cfg *RuntimeConfig) (*sql.DB, error) {
 	databaseURL := resolveSetting("STRAVA_MCP_DATABASE_URL")
@@ -178,7 +178,7 @@ func runHTTPServer(ctx context.Context, mcpServer *mcp.Server, port, metricsPort
 
 // startMetricsServer serves /metrics and /healthz on port and returns a
 // shutdown func. The listener is created synchronously so a bind failure
-// fails startup fast. Used by the Temporal worker (PLAN.md §5.3); the serve
+// fails startup fast. Used by the Temporal worker (ADR 0007); the serve
 // path keeps its own errgroup-managed metrics server in runHTTPServer.
 func startMetricsServer(port int) (func(), error) {
 	if port <= 0 {

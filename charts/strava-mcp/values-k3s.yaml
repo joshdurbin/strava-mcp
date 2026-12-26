@@ -1,4 +1,4 @@
-# k3s-on-Pi deployment profile (PLAN.md §5.2).
+# k3s-on-Pi deployment profile (see the chart README).
 #
 #   helm upgrade --install strava-mcp charts/strava-mcp \
 #     -f charts/strava-mcp/values-k3s.yaml
@@ -48,7 +48,7 @@ temporalWorker:
     limits:
       memory: 512Mi
 
-# Legacy ticker sync is retired (PLAN.md §6): background sync runs
+# Legacy ticker sync is retired (ADR 0002): background sync runs
 # exclusively under the Temporal worker enabled above.
 
 metrics:

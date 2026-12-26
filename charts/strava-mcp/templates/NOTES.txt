@@ -3,7 +3,7 @@ strava-mcp has been installed.
 Server service:
   {{ include "strava-mcp.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local
 
-Secrets (PLAN.md §3.2/§3.3):
+Secrets (ADR 0004/0013):
   - Postgres URL: secret {{ default (printf "%s-db" (include "strava-mcp.fullname" .)) .Values.postgres.existingSecret }}
     key {{ .Values.postgres.databaseUrlKey }}. Rendered by the chart when
     postgres.databaseUrl is set; otherwise pre-create the Secret and set

@@ -11,7 +11,7 @@ import (
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
 
-	// Registers the "pgx" database/sql driver (PLAN.md §2: Postgres is the
+	// Registers the "pgx" database/sql driver (ADR 0001: Postgres is the
 	// only supported engine).
 	_ "github.com/jackc/pgx/v5/stdlib"
 )

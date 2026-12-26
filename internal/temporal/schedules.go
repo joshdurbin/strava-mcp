@@ -13,7 +13,7 @@ import (
 
 // Schedule IDs. Fixed strings so repeated `temporal schedule apply` runs
 // update in place instead of piling up duplicates (replacing the old
-// Kubernetes CronJob names, PLAN.md §4.1).
+// Kubernetes CronJob names, ADR 0002).
 const (
 	ScheduleSyncDelta    = "strava-mcp-sync-delta"
 	ScheduleZoneSync     = "strava-mcp-zone-sync"

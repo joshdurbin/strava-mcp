@@ -7,7 +7,7 @@ import (
 )
 
 // Secrets are delivered as read-only projected volume files
-// (PLAN.md §3.2): Kubernetes Secret keys are mounted one file per key
+// (ADR 0004/0013): Kubernetes Secret keys are mounted one file per key
 // under the secrets directory, and secret values are never passed via
 // env interpolation, CLI flags, or log lines. For local development the
 // process environment remains a supported fallback.
