@@ -1,9 +1,9 @@
 package sync
 
 import (
-	"errors"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/joshdurbin/strava-mcp/internal/logging"
 	"time"
