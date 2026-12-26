@@ -23,7 +23,7 @@ Official docs: https://developers.strava.com/docs/ (reference) and /docs/rate-li
 - Zone backfill is the budget hog: one request per activity, so thousands of activities take days. Never add per-activity calls (e.g. detailed activity, streams) without costing them against the 1000/day budget and deferring.
 
 ## Auth
-- Scope requested: `activity:read_all` (private activities included). Changing scopes means every user must re-run `auth bootstrap`.
+- Scopes requested: `activity:read_all` (private activities) and `profile:read_all` (athlete zone settings for `get_athlete_zones`), as one comma-delimited parameter. Changing scopes means re-running `auth bootstrap`; a token without `profile:read_all` still works, zones are just stored as "not available".
 - Access tokens last ~6 hours. **Refresh tokens rotate**: every refresh returns a new refresh token, and using a consumed one invalidates the pair. Hence one rotator only (advisory lock), save the new set to the Secret immediately after refreshing, and never "retry" a refresh blindly (ADR 0013).
 - Client ID/secret and the three token values live only in the pre-created auth Secret (never in Postgres, ADR 0013). The worker reads them through the Kubernetes API and writes rotated tokens back with a generation test-and-set; `data` values are base64 on the wire.
 

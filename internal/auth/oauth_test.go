@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"net/url"
 	"testing"
 	"time"
 )
@@ -110,5 +111,17 @@ func TestStravaOAuthConfig(t *testing.T) {
 
 	if config.RedirectURL != "http://localhost:8089/callback" {
 		t.Errorf("unexpected redirect URL: %q", config.RedirectURL)
+	}
+}
+
+// Strava wants one comma-delimited scope parameter; both scopes are needed
+// (activities, and the athlete zone settings behind get_athlete_zones).
+func TestAuthURLRequestsBothScopes(t *testing.T) {
+	u, err := url.Parse(StravaOAuthConfig("id", "secret").AuthCodeURL("state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := u.Query().Get("scope"); got != "activity:read_all,profile:read_all" {
+		t.Errorf("scope = %q", got)
 	}
 }

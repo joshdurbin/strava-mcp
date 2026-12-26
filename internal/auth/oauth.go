@@ -14,7 +14,9 @@ const (
 	authURL     = "https://www.strava.com/oauth/authorize"
 	tokenURL    = "https://www.strava.com/oauth/token"
 	redirectURI = "http://localhost:8089/callback"
-	scopes      = "activity:read_all"
+	// Strava takes a comma-delimited scope list. activity:read_all covers
+	// private activities; profile:read_all is needed for /athlete/zones.
+	scopes = "activity:read_all,profile:read_all"
 )
 
 // StravaOAuthConfig returns an OAuth2 config for Strava
