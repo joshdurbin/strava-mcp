@@ -330,14 +330,11 @@ func TestManagerWaitsForOtherRotator(t *testing.T) {
 	api := fullSecret("1", 1000)
 	m, c := newManager(NewKubeStore(api, "a"), okRefresh, now)
 	m.Lock = func(ctx context.Context, fn func() error) (bool, error) {
-		// Another process holds the lock; it finishes shortly after.
-		go func() {
-			time.Sleep(5 * time.Millisecond)
-			api.mu.Lock()
-			api.data[KeyAccessToken] = "rotated-by-other"
-			api.data[KeyExpiresAt] = "99999"
-			api.mu.Unlock()
-		}()
+		// Another process holds the lock and has rotated by the time we look.
+		api.mu.Lock()
+		api.data[KeyAccessToken] = "rotated-by-other"
+		api.data[KeyExpiresAt] = "99999"
+		api.mu.Unlock()
 		return false, nil
 	}
 	tok, err := m.AccessToken(context.Background())

@@ -134,15 +134,6 @@ func (info *RateLimitInfo) IsApproachingDailyLimit() bool {
 	return info.UsageDaily >= info.LimitDaily-rateLimitBuffer
 }
 
-// FetchResult contains the result of a fetch operation
-type FetchResult struct {
-	Activities   []Activity
-	RateLimit    RateLimitInfo
-	Page         int
-	TotalFetched int
-	Error        error
-}
-
 // ErrPremiumRequired indicates the API endpoint requires Strava Summit subscription
 var ErrPremiumRequired = fmt.Errorf("strava summit subscription required")
 
@@ -163,7 +154,7 @@ func (e *StatusError) Error() string {
 // Client is a Strava API client. It performs exactly one HTTP request per
 // call and never retries or blocks on rate limits internally: Temporal
 // workflows own retry policies and quota deferrals (ADR 0003), while the
-// legacy in-process workers use WaitForRateLimit to block in place.
+// callers decide whether to wait.
 type Client struct {
 	httpClient  *http.Client
 	accessToken string
@@ -271,32 +262,6 @@ func (c *Client) GetRateLimit() RateLimitInfo {
 	return info
 }
 
-// WaitForRateLimit blocks until rate limits allow more requests, or context is cancelled
-// Returns nil if ready to proceed, or context error if cancelled
-func (c *Client) WaitForRateLimit(ctx context.Context) error {
-	log := logging.Logger
-	rateLimit := c.GetRateLimit()
-	waitDuration := rateLimit.ShouldWaitForRateLimit()
-
-	if waitDuration <= 0 {
-		return nil
-	}
-
-	log.Info().
-		Dur("wait", waitDuration).
-		Str("15min_usage", fmt.Sprintf("%d/%d", rateLimit.Usage15Min, rateLimit.Limit15Min)).
-		Str("daily_usage", fmt.Sprintf("%d/%d", rateLimit.UsageDaily, rateLimit.LimitDaily)).
-		Msg("waiting for rate limit window to reset")
-
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(waitDuration):
-		log.Info().Msg("rate limit window reset, resuming")
-		return nil
-	}
-}
-
 // updateRateLimit updates the stored rate limit info from response headers
 func (c *Client) updateRateLimit(resp *http.Response) RateLimitInfo {
 	rateLimit := parseRateLimitHeaders(resp.Header, time.Now())
@@ -308,9 +273,6 @@ func (c *Client) updateRateLimit(resp *http.Response) RateLimitInfo {
 	c.rateMu.Unlock()
 	return rateLimit
 }
-
-// ProgressCallback is called after each page is fetched
-type ProgressCallback func(result FetchResult)
 
 // FetchActivitiesPage fetches a single page of activities (1-based page
 // number; afterEpoch=0 applies no time filter). Exposed so Temporal
@@ -459,75 +421,6 @@ func (c *Client) FetchAthlete(ctx context.Context) (Athlete, RateLimitInfo, erro
 		return Athlete{}, rateLimit, fmt.Errorf("decoding response: %w", err)
 	}
 	return athlete, rateLimit, nil
-}
-
-// FetchAllActivities fetches all activities from the authenticated user's account
-func (c *Client) FetchAllActivities(ctx context.Context, progress ProgressCallback) ([]Activity, error) {
-	var allActivities []Activity
-	page := 1
-
-	for {
-		activities, rateLimit, err := c.fetchActivitiesPage(ctx, page, 0)
-
-		result := FetchResult{
-			Activities:   activities,
-			RateLimit:    rateLimit,
-			Page:         page,
-			TotalFetched: len(allActivities) + len(activities),
-		}
-
-		if progress != nil {
-			progress(result)
-		}
-
-		if err != nil {
-			return allActivities, err
-		}
-
-		if len(activities) == 0 {
-			break
-		}
-
-		allActivities = append(allActivities, activities...)
-		page++
-	}
-
-	return allActivities, nil
-}
-
-// FetchActivitiesSince fetches activities since a given timestamp (for delta sync)
-func (c *Client) FetchActivitiesSince(ctx context.Context, since time.Time, progress ProgressCallback) ([]Activity, error) {
-	var allActivities []Activity
-	page := 1
-	afterEpoch := since.Unix()
-
-	for {
-		activities, rateLimit, err := c.fetchActivitiesPage(ctx, page, afterEpoch)
-
-		result := FetchResult{
-			Activities:   activities,
-			RateLimit:    rateLimit,
-			Page:         page,
-			TotalFetched: len(allActivities) + len(activities),
-		}
-
-		if progress != nil {
-			progress(result)
-		}
-
-		if err != nil {
-			return allActivities, err
-		}
-
-		if len(activities) == 0 {
-			break
-		}
-
-		allActivities = append(allActivities, activities...)
-		page++
-	}
-
-	return allActivities, nil
 }
 
 // FetchActivityZones fetches zone data for a specific activity

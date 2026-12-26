@@ -12,12 +12,6 @@ import (
 	"github.com/joshdurbin/strava-mcp/internal/strava"
 )
 
-// FetchProgressCallback is called after each page is fetched
-type FetchProgressCallback func(result strava.FetchResult)
-
-// SaveProgressCallback is called after each activity is saved
-type SaveProgressCallback func(current, total int, activityName string)
-
 // Service handles syncing activities from Strava to the database
 type Service struct {
 	queries *db.Queries
@@ -30,71 +24,6 @@ func NewService(queries *db.Queries, client *strava.Client) *Service {
 		queries: queries,
 		client:  client,
 	}
-}
-
-// Sync fetches all activities from Strava and saves them to the database
-func (s *Service) Sync(ctx context.Context, fetchProgress FetchProgressCallback, saveProgress SaveProgressCallback) error {
-	fmt.Println("Fetching activities from Strava...")
-
-	var progressCb strava.ProgressCallback
-	if fetchProgress != nil {
-		progressCb = func(result strava.FetchResult) {
-			fetchProgress(result)
-		}
-	}
-
-	activities, err := s.client.FetchAllActivities(ctx, progressCb)
-	if err != nil {
-		return fmt.Errorf("fetching activities: %w", err)
-	}
-
-	fmt.Printf("Fetched %d total activities\n", len(activities))
-	fmt.Println("Saving activities to database...")
-
-	for i, activity := range activities {
-		params := ConvertActivityToParams(activity)
-		if err := s.queries.CreateActivity(ctx, params); err != nil {
-			return fmt.Errorf("saving activity %d (%s): %w", activity.ID, activity.Name, err)
-		}
-
-		if saveProgress != nil {
-			saveProgress(i+1, len(activities), activity.Name)
-		}
-	}
-
-	return nil
-}
-
-// SyncDelta fetches only new activities since the last sync
-func (s *Service) SyncDelta(ctx context.Context, since time.Time, fetchProgress FetchProgressCallback, saveProgress SaveProgressCallback) (int, error) {
-	var progressCb strava.ProgressCallback
-	if fetchProgress != nil {
-		progressCb = func(result strava.FetchResult) {
-			fetchProgress(result)
-		}
-	}
-
-	activities, err := s.client.FetchActivitiesSince(ctx, since, progressCb)
-	if err != nil {
-		return 0, fmt.Errorf("fetching activities: %w", err)
-	}
-
-	if len(activities) == 0 {
-		return 0, nil
-	}
-
-	for i, activity := range activities {
-		params := ConvertActivityToParams(activity)
-		if err := s.queries.CreateActivity(ctx, params); err != nil {
-			return i, fmt.Errorf("saving activity %d (%s): %w", activity.ID, activity.Name, err)
-		}
-
-		if saveProgress != nil {
-			saveProgress(i+1, len(activities), activity.Name)
-		}
-	}
-
-	return len(activities), nil
 }
 
 // ConvertActivityToParams converts a Strava activity to database params

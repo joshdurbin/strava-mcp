@@ -24,134 +24,11 @@ func TestNewClient(t *testing.T) {
 	}
 }
 
-func TestFetchAllActivities(t *testing.T) {
-	page1Activities := []Activity{
-		{ID: 1, Name: "Morning Run", Distance: 5000, Type: "Run"},
-		{ID: 2, Name: "Evening Ride", Distance: 20000, Type: "Ride"},
-	}
-	page2Activities := []Activity{
-		{ID: 3, Name: "Swim", Distance: 1500, Type: "Swim"},
-	}
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Verify authorization header
-		auth := r.Header.Get("Authorization")
-		if auth != "Bearer test-token" {
-			t.Errorf("expected Bearer test-token, got %s", auth)
-		}
-
-		// Return activities based on page parameter
-		page := r.URL.Query().Get("page")
-		var activities []Activity
-		switch page {
-		case "1":
-			activities = page1Activities
-		case "2":
-			activities = page2Activities
-		default:
-			activities = []Activity{}
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-RateLimit-Limit", "100,1000")
-		w.Header().Set("X-RateLimit-Usage", "5,50")
-		json.NewEncoder(w).Encode(activities)
-	}))
-	defer server.Close()
-
-	client := NewClientWithBaseURL("test-token", server.URL)
-
-	var progressCalls []FetchResult
-
-	ctx := context.Background()
-	activities, err := client.FetchAllActivities(ctx, func(result FetchResult) {
-		progressCalls = append(progressCalls, result)
-	})
-
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if len(activities) != 3 {
-		t.Errorf("expected 3 activities, got %d", len(activities))
-	}
-
-	// Progress is called for each page including the final empty page
-	if len(progressCalls) != 3 {
-		t.Errorf("expected 3 progress calls (2 with data + 1 empty), got %d", len(progressCalls))
-	}
-
-	// Verify progress callbacks
-	if progressCalls[0].Page != 1 || len(progressCalls[0].Activities) != 2 || progressCalls[0].TotalFetched != 2 {
-		t.Errorf("unexpected first progress call: page=%d, activities=%d, total=%d",
-			progressCalls[0].Page, len(progressCalls[0].Activities), progressCalls[0].TotalFetched)
-	}
-	if progressCalls[1].Page != 2 || len(progressCalls[1].Activities) != 1 || progressCalls[1].TotalFetched != 3 {
-		t.Errorf("unexpected second progress call: page=%d, activities=%d, total=%d",
-			progressCalls[1].Page, len(progressCalls[1].Activities), progressCalls[1].TotalFetched)
-	}
-	if progressCalls[2].Page != 3 || len(progressCalls[2].Activities) != 0 || progressCalls[2].TotalFetched != 3 {
-		t.Errorf("unexpected third progress call: page=%d, activities=%d, total=%d",
-			progressCalls[2].Page, len(progressCalls[2].Activities), progressCalls[2].TotalFetched)
-	}
-
-	// Verify rate limit info was parsed
-	if progressCalls[0].RateLimit.Limit15Min != 100 {
-		t.Errorf("expected 15min limit 100, got %d", progressCalls[0].RateLimit.Limit15Min)
-	}
-	if progressCalls[0].RateLimit.Usage15Min != 5 {
-		t.Errorf("expected 15min usage 5, got %d", progressCalls[0].RateLimit.Usage15Min)
-	}
-}
-
-func TestFetchAllActivitiesUnauthorized(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-	}))
-	defer server.Close()
-
-	client := NewClientWithBaseURL("invalid-token", server.URL)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	_, err := client.FetchAllActivities(ctx, nil)
-
-	if err == nil {
-		t.Error("expected error for unauthorized request")
-	}
-
-	var statusErr *StatusError
-	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusUnauthorized {
-		t.Errorf("expected unauthorized StatusError, got %v", err)
-	}
-}
-
-func TestFetchAllActivitiesContextCancellation(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		activities := []Activity{{ID: 1, Name: "Test"}}
-		json.NewEncoder(w).Encode(activities)
-	}))
-	defer server.Close()
-
-	client := NewClientWithBaseURL("test-token", server.URL)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-
-	// This should eventually timeout because the server keeps returning activities
-	_, err := client.FetchAllActivities(ctx, nil)
-
-	if err == nil {
-		t.Error("expected context cancellation error")
-	}
-}
-
 // TestFetchActivitiesRateLimited verifies the client's contract after
 // retryablehttp removal (ADR 0003): a 429 is surfaced immediately as the
 // typed ErrRateLimited with the parsed rate limit snapshot, and the client
 // never retries or blocks in place. Recovery is the caller's job (Temporal
-// deferrals / legacy WaitForRateLimit).
+// deferrals).
 func TestFetchActivitiesRateLimited(t *testing.T) {
 	rateLimitedCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -168,7 +45,7 @@ func TestFetchActivitiesRateLimited(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := client.FetchAllActivities(ctx, nil)
+	_, _, err := client.FetchActivitiesPage(ctx, 1, 0)
 	if !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("expected ErrRateLimited, got %v", err)
 	}
@@ -363,40 +240,37 @@ func TestRateLimitInfoMethods(t *testing.T) {
 	})
 }
 
-func TestFetchActivitiesSince(t *testing.T) {
-	activities := []Activity{
-		{ID: 1, Name: "Recent Run", Distance: 5000, Type: "Run"},
-	}
-
+func TestFetchActivitiesPage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Verify after parameter is set
-		after := r.URL.Query().Get("after")
-		if after == "" {
-			t.Error("expected 'after' parameter to be set")
+		if r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("missing bearer token")
 		}
-
-		page := r.URL.Query().Get("page")
-		if page == "1" {
-			json.NewEncoder(w).Encode(activities)
-		} else {
-			json.NewEncoder(w).Encode([]Activity{})
+		q := r.URL.Query()
+		if q.Get("page") != "2" || q.Get("after") != "1700000000" {
+			t.Errorf("unexpected query: %s", r.URL.RawQuery)
 		}
+		w.Header().Set("X-RateLimit-Limit", "100,1000")
+		w.Header().Set("X-RateLimit-Usage", "5,50")
+		json.NewEncoder(w).Encode([]Activity{{ID: 1, Name: "Run"}})
 	}))
 	defer server.Close()
 
 	client := NewClientWithBaseURL("test-token", server.URL)
-
-	since := time.Now().Add(-24 * time.Hour)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	result, err := client.FetchActivitiesSince(ctx, since, nil)
-
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	acts, rl, err := client.FetchActivitiesPage(context.Background(), 2, 1700000000)
+	if err != nil || len(acts) != 1 || rl.Usage15Min != 5 || rl.Limit15Min != 100 {
+		t.Fatalf("acts=%v rl=%+v err=%v", acts, rl, err)
 	}
+}
 
-	if len(result) != 1 {
-		t.Errorf("expected 1 activity, got %d", len(result))
+func TestFetchActivitiesPageUnauthorized(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	_, _, err := NewClientWithBaseURL("bad", server.URL).FetchActivitiesPage(context.Background(), 1, 0)
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusUnauthorized {
+		t.Errorf("expected unauthorized StatusError, got %v", err)
 	}
 }

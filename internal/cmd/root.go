@@ -37,6 +37,7 @@ assistants.`,
 func init() {
 	rootCmd.PersistentFlags().CountVarP(&verbosity, "verbose", "v", "increase verbosity (-v for debug, -vv for trace with HTTP headers)")
 	rootCmd.PersistentFlags().StringVar(&databaseURL, "database-url", "", "Postgres database URL (prefer the projected secret file or STRAVA_MCP_DATABASE_URL; the flag is for local development)")
+	rootCmd.PersistentFlags().MarkHidden("database-url") // a password on the command line shows up in ps and shell history
 	rootCmd.PersistentFlags().IntVarP(&mcpPort, "port", "p", 8080, "MCP server port (0 for stdio mode)")
 	rootCmd.PersistentFlags().IntVar(&metricsPort, "metrics-port", 0, "Prometheus metrics port (0 serves /metrics on MCP port)")
 	rootCmd.PersistentFlags().DurationVar(&syncInterval, "sync-interval", 15*time.Minute, "activity delta-sync interval consumed by `temporal schedule apply`")

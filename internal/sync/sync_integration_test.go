@@ -115,34 +115,26 @@ func TestSyncIntegration(t *testing.T) {
 	queries := db.New(sqlDB)
 	client := strava.NewClientWithBaseURL("test-token", server.URL)
 
-	// Create sync service
-	service := NewService(queries, client)
-
-	// Run sync
+	// Fetch pages the way the Temporal activity does and save each one.
 	ctx := context.Background()
-	var fetchCalls, saveCalls int
-	err := service.Sync(ctx,
-		func(result strava.FetchResult) {
-			fetchCalls++
-		},
-		func(current, total int, activityName string) {
-			saveCalls++
-		},
-	)
-
-	if err != nil {
-		t.Fatalf("sync failed: %v", err)
+	var saved int
+	for page := 1; ; page++ {
+		activities, _, err := client.FetchActivitiesPage(ctx, page, 0)
+		if err != nil {
+			t.Fatalf("fetching page %d: %v", page, err)
+		}
+		if len(activities) == 0 {
+			break
+		}
+		for _, a := range activities {
+			if err := queries.CreateActivity(ctx, ConvertActivityToParams(a)); err != nil {
+				t.Fatalf("saving activity %d: %v", a.ID, err)
+			}
+			saved++
+		}
 	}
-
-	// Verify fetch callback was called once per page, including the final
-	// empty page (the client fetches until Strava returns no more pages).
-	if fetchCalls != 2 {
-		t.Errorf("expected 2 fetch callbacks (one empty trailing page), got %d", fetchCalls)
-	}
-
-	// Verify save callback was called for each activity
-	if saveCalls != 2 {
-		t.Errorf("expected 2 save callbacks, got %d", saveCalls)
+	if saved != 2 {
+		t.Errorf("expected 2 saved activities, got %d", saved)
 	}
 
 	// Verify activities in database

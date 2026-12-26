@@ -305,6 +305,7 @@ type FindActivitiesInput struct {
 // FindActivitiesOutput - output for activity search
 type FindActivitiesOutput struct {
 	Query            string            `json:"query,omitempty"`
+	Message          string            `json:"message,omitempty"`
 	Activities       []ActivitySummary `json:"activities"`
 	TotalMatching    int               `json:"total_matching,omitempty"`
 	NextOffset       *int              `json:"next_offset,omitempty"`
@@ -447,6 +448,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 		activity, err := s.queries.GetActivity(ctx, input.ID)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
+				output.Message = "no matching activity found; use health to check whether data has been synced"
 				return nil, output, nil
 			}
 			return nil, FindActivitiesOutput{}, fmt.Errorf("querying activity: %w", err)
@@ -464,6 +466,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 			activity, err := s.queries.GetLatestActivity(ctx)
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
+					output.Message = "no matching activity found; use health to check whether data has been synced"
 					return nil, output, nil
 				}
 				return nil, FindActivitiesOutput{}, fmt.Errorf("querying latest activity: %w", err)
@@ -478,6 +481,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 			activity, err := s.queries.GetOldestActivity(ctx)
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
+					output.Message = "no matching activity found; use health to check whether data has been synced"
 					return nil, output, nil
 				}
 				return nil, FindActivitiesOutput{}, fmt.Errorf("querying oldest activity: %w", err)
@@ -498,6 +502,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 			}
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
+					output.Message = "no matching activity found; use health to check whether data has been synced"
 					return nil, output, nil
 				}
 				return nil, FindActivitiesOutput{}, fmt.Errorf("querying fastest activity: %w", err)
@@ -518,6 +523,7 @@ func (s *Server) findActivities(ctx context.Context, req *mcp.CallToolRequest, i
 			}
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
+					output.Message = "no matching activity found; use health to check whether data has been synced"
 					return nil, output, nil
 				}
 				return nil, FindActivitiesOutput{}, fmt.Errorf("querying longest activity: %w", err)
