@@ -7,6 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 make build         # Build binary (outputs ./strava-mcp)
 make test          # Run tests with 30s timeout
+make test-race     # Run tests with the race detector (make check and CI use this)
 make test-cover    # Run tests with coverage report
 make generate      # Regenerate sqlc database code from SQL files
 make check         # Run before committing: gofmt, vet, workflowcheck, tests, sqlc diff, helm lint (no DB needed)
@@ -28,7 +29,7 @@ go test -v -run TestName ./internal/package/...
 
 - Architecture decisions are recorded in `docs/adr/` (read the relevant ADR before changing Temporal, secrets, migrations, metrics, or the chart).
 - Read the relevant ADR before changing a decision area; if you reverse or materially change one, add a new ADR that supersedes it (never rewrite an old one).
-- Project skills in `.claude/skills/`: `temporal-workflow-change`, `sqlc-and-migrations`, `mcp-tool-change`, `helm-chart-change`, `go-conventions`, `strava-api`, `observability-change`.
+- Project skills in `.claude/skills/`: `temporal-workflow-change`, `sqlc-and-migrations`, `mcp-tool-change`, `helm-chart-change`, `go-conventions`, `go-testing`, `strava-api`, `observability-change`.
 - `.claude/settings.json` (shared) allows the safe build/test commands and gofmt-s Go files after edits; personal overrides go in the ignored `settings.local.json`.
 - Deploy and operations runbooks: `README.md` (Kubernetes) and `charts/strava-mcp/README.md`.
 

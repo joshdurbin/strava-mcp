@@ -1,10 +1,14 @@
-.PHONY: build test test-cover test-postgres test-integration clean deps generate vet lint docker-build helm-lint helm-template fmt-check sqlc-check check check-all pgtest-up pgtest-down
+.PHONY: build test test-race test-cover test-postgres test-integration clean deps generate vet lint docker-build helm-lint helm-template fmt-check sqlc-check check check-all pgtest-up pgtest-down
 
 build:
 	go build -o strava-mcp .
 
 test:
 	go test -timeout 30s ./...
+
+# Same tests with the race detector (CI runs this).
+test-race:
+	go test -race -timeout 120s ./...
 
 test-cover:
 	go test -timeout 30s -coverprofile=coverage.out ./...
@@ -65,7 +69,7 @@ sqlc-check:
 
 # The one command to run before committing: formatting, vet + workflowcheck,
 # unit tests, generated-code freshness, and chart lint. No database needed.
-check: fmt-check lint test sqlc-check helm-lint
+check: fmt-check lint test-race sqlc-check helm-lint
 
 # check plus the Postgres-backed suites (starts the test container if needed).
 check-all: check pgtest-up test-integration
